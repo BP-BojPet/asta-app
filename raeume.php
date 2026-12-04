@@ -87,8 +87,14 @@ page_header('Raumbelegung');
     <h3 class="raum-h3" id="hinweise">Hinweise zur Raumnutzung</h3>
     <form method="post" class="raum-hinweise-form">
       <?= csrf_field() ?><input type="hidden" name="action" value="hinweise_speichern">
-      <label for="raum-hinweise-text" class="small muted">Stehen über dem Buchungsformular – hier und beim StuPa. Wer bucht, bestätigt sie vorher. Je Zeile ein Punkt; leer lassen = keine Hinweise.</label>
-      <textarea id="raum-hinweise-text" name="hinweise" rows="5" maxlength="3000" placeholder="z. B. Nach der Nutzung aufräumen und das Fenster schließen."><?= h((string)setting_get('raum_hinweise', '')) ?></textarea>
+      <label for="raum-hinweise-text" class="small muted">Stehen über dem Buchungsformular – hier und beim StuPa. Wer bucht, bestätigt sie vorher. Leer lassen = keine Hinweise.</label>
+      <div class="fmt-leiste" data-fmt-for="raum-hinweise-text" role="toolbar" aria-label="Formatieren">
+        <button type="button" class="btn secondary small" data-fmt="ueberschrift"><i class="ti ti-heading"></i> Überschrift</button>
+        <button type="button" class="btn secondary small" data-fmt="fett"><i class="ti ti-bold"></i> Fett</button>
+        <button type="button" class="btn secondary small" data-fmt="liste"><i class="ti ti-list"></i> Aufzählung</button>
+      </div>
+      <textarea id="raum-hinweise-text" name="hinweise" rows="8" maxlength="3000"><?= h(raum_hinweise()) ?></textarea>
+      <p class="small muted raum-fmt-hilfe">Eine Leerzeile beginnt einen neuen Absatz. Links: <code>[Text](https://…)</code></p>
       <button class="btn secondary small" type="submit"><i class="ti ti-device-floppy"></i> Hinweise speichern</button>
     </form>
   </div>

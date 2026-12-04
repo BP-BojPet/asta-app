@@ -294,6 +294,12 @@ page_header('Verwaltung', true);
         : 'Veranstaltungsportal für Studis – Freigabe, Veranstalter, Banner' ?></span></div>
   </a>
   <?php endif; ?>
+  <?php if (web_darf()): ?>
+  <a class="event-card" href="../website.php">
+    <div class="ec-title"><i class="ti ti-world-www"></i> Website <span class="wip" title="Work in Progress – dieser Bereich ist noch nicht fertig">WIP</span></div>
+    <div class="ec-meta"><span>Öffentliche Seiten veröffentlichen, Ausgaben, Rückfall</span></div>
+  </a>
+  <?php endif; ?>
 </div>
 
 <div class="section-title"><i class="ti ti-calendar-down"></i> Kalender abonnieren (iCal)</div>

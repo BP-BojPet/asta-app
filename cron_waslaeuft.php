@@ -124,5 +124,15 @@ if (wl_setting('cleanup_tag', '') !== date('Y-m-d')) {
     );
 }
 
+// ---- 3) Website (jeder Lauf): neu erzeugen, wenn sich Termine, Dokumente oder Einstellungen
+// geändert haben – die Seite selbst ist statisch und merkt davon sonst nichts.
+try {
+    require_once __DIR__ . '/website-gen.php';
+    $web = web_auto_erneuern();
+    if ($web !== '') $text .= $web . "\n";
+} catch (\Throwable $e) {
+    $text .= 'Website: nicht erneuert – ' . $e->getMessage() . "\n";    // dieser Cron schreibt nichts ins Fehler-Log (Selbsttest)
+}
+
 cron_stamp('waslaeuft'); // Herzschlag für den Selbsttest
 echo $text;

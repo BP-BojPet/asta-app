@@ -41,6 +41,7 @@ require_once __DIR__ . '/mail-pool.php';
 // Web-Push-Kern (eigenständig, ohne lib.php): dieselbe Mathematik wie in der App, aber
 // EIGENE Schlüssel und EIGENE Abo-Tabellen hier in der wl-Datenbank (siehe wl_push_*).
 require_once __DIR__ . '/push-core.php';
+require_once __DIR__ . '/bild-core.php';
 
 const WL_DB_FILE    = __DIR__ . '/data/wl.sqlite';
 const WL_IMG_DIR    = __DIR__ . '/data/wl-bilder';
@@ -2142,75 +2143,19 @@ function wl_prune(int $tage = WL_KEEP_DAYS): int
 // Bilder
 // -----------------------------------------------------------------------------------------------
 
-/**
- * Welcher Weg steht auf DIESEM Server zum Verkleinern zur Verfügung?
- *
- * Mittwald listet ImageMagick 7.1.1 (mit HEIC und AVIF) unter der installierten Software. Das sagt
- * aber nur, dass das PROGRAMM da ist – ob PHP die `imagick`-Erweiterung geladen hat, ist eine ganz
- * andere Frage, und `exec()` ist auf Shared Hosting oft gesperrt. Deshalb wird nichts angenommen,
- * sondern der Reihe nach geprüft:
- *   1. imagick  – die PHP-Erweiterung, kann am meisten (auch HEIC von iPhones)
- *   2. gd       – fast überall dabei, reicht für JPEG/PNG/WebP
- *   3. cli      – das Programm über exec(), falls die Erweiterungen fehlen
- *   4. ''       – nichts davon: Uploads werden abgelehnt, das Archiv funktioniert trotzdem
- * Die Diagnose zeigt das Ergebnis, damit man nicht raten muss.
- */
-function wl_image_engine(): string
-{
-    static $engine = null;
-    if ($engine !== null) return $engine;
+/** Bildverarbeitung auf diesem Server – der Kern liegt in bild-core.php (geteilt mit der Website). */
+function wl_image_engine(): string { return bild_engine(); }
 
-    if (extension_loaded('imagick') && class_exists('Imagick'))      return $engine = 'imagick';
-    if (function_exists('imagecreatetruecolor') && function_exists('imagejpeg')) return $engine = 'gd';
-    if (wl_cli_magick() !== '')                                       return $engine = 'cli';
-    return $engine = '';
-}
+function wl_cli_magick(): string { return bild_cli_magick(); }
 
-/** Pfad zum ImageMagick-Programm – '' wenn exec() gesperrt ist oder nichts gefunden wird. */
-function wl_cli_magick(): string
-{
-    static $bin = null;
-    if ($bin !== null) return $bin;
-    $bin = '';
-    if (!function_exists('exec')) return $bin;
-    // exec() kann per disable_functions abgeschaltet sein, ohne dass function_exists das merkt.
-    $aus = strtolower((string)@ini_get('disable_functions'));
-    if ($aus !== '' && in_array('exec', array_map('trim', explode(',', $aus)), true)) return $bin;
-    foreach (['magick', 'convert'] as $kandidat) {
-        $pfad = [];
-        @exec('command -v ' . escapeshellarg($kandidat) . ' 2>/dev/null', $pfad, $code);
-        if ($code === 0 && !empty($pfad[0])) return $bin = trim((string)$pfad[0]);
-    }
-    return $bin;
-}
-
-/** Klartext für die Diagnose. */
-function wl_image_engine_label(): string
-{
-    return match (wl_image_engine()) {
-        'imagick' => 'PHP-Erweiterung imagick',
-        'gd'      => 'PHP-Erweiterung GD',
-        'cli'     => 'ImageMagick als Programm (' . wl_cli_magick() . ')',
-        default   => 'keine – Bild-Uploads sind nicht möglich',
-    };
-}
+function wl_image_engine_label(): string { return bild_engine_label(); }
 
 const WL_IMG_MAX_BYTES = 12582912;  // 12 MB roh: heutige Handykameras liegen darüber, aber nicht weit
 const WL_ORG_IMG_MAX   = 30;        // eigene Bilder je Veranstalter (ohne Logo)
 const WL_IMG_GROSS     = 1600;      // längste Kante der großen Fassung (Detailseite, Banner)
 const WL_IMG_KARTE     = 640;       // längste Kante der Kachel-Fassung
 
-/** Erlaubte Uploads. HEIC nur mit imagick/cli – GD kann es nicht. */
-function wl_image_types(): array
-{
-    $t = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-    if (in_array(wl_image_engine(), ['imagick', 'cli'], true)) {
-        $t['image/heic'] = 'heic';
-        $t['image/heif'] = 'heif';
-        $t['image/avif'] = 'avif';
-    }
-    return $t;
-}
+function wl_image_types(): array { return bild_typen(); }
 
 /**
  * Hochgeladenes Bild übernehmen: prüfen, verkleinern, in ZWEI Fassungen ablegen (groß + Kachel),
@@ -2290,93 +2235,11 @@ function wl_image_store(array $file, array $opt = []): array
     }
 }
 
-/** Typ aus dem INHALT bestimmen, nicht aus dem Dateinamen. */
-function wl_mime_of(string $pfad): string
-{
-    if (function_exists('finfo_open')) {
-        $fi = @finfo_open(FILEINFO_MIME_TYPE);
-        if ($fi) { $m = (string)@finfo_file($fi, $pfad); @finfo_close($fi); if ($m !== '') return strtolower($m); }
-    }
-    $g = @getimagesize($pfad);
-    if (is_array($g) && !empty($g['mime'])) return strtolower((string)$g['mime']);
-    // HEIC erkennt getimagesize nicht – Signatur im Dateikopf nachsehen ('ftypheic' & Co.).
-    $kopf = (string)@file_get_contents($pfad, false, null, 0, 32);
-    if ($kopf !== '' && str_contains($kopf, 'ftyp')) {
-        if (preg_match('/ftyp(heic|heix|hevc|mif1)/', $kopf)) return 'image/heic';
-        if (str_contains($kopf, 'ftypavif')) return 'image/avif';
-    }
-    return '';
-}
+function wl_mime_of(string $pfad): string { return bild_mime($pfad); }
 
-/**
- * Verkleinern und als JPEG schreiben. Zurück kommen [Breite, Höhe] oder null.
- * Kleiner als das Ziel wird NIE hochgerechnet – ein 400er Bild auf 1600 aufgeblasen sieht schlechter
- * aus als das Original und kostet nur Platz.
- */
 function wl_image_convert(string $quelle, string $ziel, int $maxKante, string $engine): ?array
 {
-    try {
-        if ($engine === 'imagick') {
-            $im = new Imagick();
-            $im->readImage($quelle);
-            $im = $im->coalesceImages();          // animierte Vorlagen: nur das erste Bild zählt
-            $im->setIteratorIndex(0);
-            $im->autoOrient();                    // hochkant fotografiert bleibt hochkant
-            $b = $im->getImageWidth(); $h = $im->getImageHeight();
-            if (max($b, $h) > $maxKante) {
-                $im->resizeImage($b >= $h ? $maxKante : 0, $b >= $h ? 0 : $maxKante, Imagick::FILTER_LANCZOS, 1);
-            }
-            $im->stripImage();                    // EXIF weg, inklusive GPS
-            $im->setImageFormat('jpeg');
-            $im->setImageCompressionQuality(82);
-            $im->setImageBackgroundColor('white');
-            $im = $im->flattenImages();           // PNG mit Transparenz sonst schwarz
-            $im->writeImage($ziel);
-            $masse = [$im->getImageWidth(), $im->getImageHeight()];
-            $im->clear();
-            return $masse;
-        }
-
-        if ($engine === 'gd') {
-            $g = @getimagesize($quelle);
-            if (!is_array($g)) return null;
-            [$b, $h] = [(int)$g[0], (int)$g[1]];
-            if ($b < 1 || $h < 1) return null;
-            $bild = match ((string)$g['mime']) {
-                'image/jpeg' => @imagecreatefromjpeg($quelle),
-                'image/png'  => @imagecreatefrompng($quelle),
-                'image/webp' => function_exists('imagecreatefromwebp') ? @imagecreatefromwebp($quelle) : false,
-                default      => false,
-            };
-            if (!$bild) return null;
-            $f = max($b, $h) > $maxKante ? $maxKante / max($b, $h) : 1.0;
-            $nb = max(1, (int)round($b * $f)); $nh = max(1, (int)round($h * $f));
-            $neu = imagecreatetruecolor($nb, $nh);
-            $weiss = imagecolorallocate($neu, 255, 255, 255);
-            imagefilledrectangle($neu, 0, 0, $nb, $nh, $weiss);   // Transparenz auf Weiß legen
-            imagecopyresampled($neu, $bild, 0, 0, 0, 0, $nb, $nh, $b, $h);
-            $ok = imagejpeg($neu, $ziel, 82);                     // GD schreibt von sich aus kein EXIF mit
-            // Kein imagedestroy(): seit PHP 8.0 wirkungslos, seit 8.5 meldet es eine Deprecation.
-            // Der Speicher wird freigegeben, sobald die Variablen aus dem Gültigkeitsbereich fallen.
-            return $ok ? [$nb, $nh] : null;
-        }
-
-        if ($engine === 'cli') {
-            $bin = wl_cli_magick();
-            if ($bin === '') return null;
-            // Nur Pfade wandern in die Kommandozeile, und die kommen aus dem Code, nicht aus dem
-            // Formular – trotzdem konsequent escapeshellarg, damit das auch so bleibt.
-            $cmd = escapeshellarg($bin) . ' ' . escapeshellarg($quelle . '[0]')
-                 . ' -auto-orient -strip -background white -flatten'
-                 . ' -resize ' . escapeshellarg($maxKante . 'x' . $maxKante . '>')
-                 . ' -quality 82 ' . escapeshellarg('jpeg:' . $ziel) . ' 2>/dev/null';
-            @exec($cmd, $aus, $code);
-            if ($code !== 0 || !is_file($ziel)) return null;
-            $g = @getimagesize($ziel);
-            return is_array($g) ? [(int)$g[0], (int)$g[1]] : [0, 0];
-        }
-    } catch (\Throwable $e) { /* unten: null */ }
-    return null;
+    return bild_umwandeln($quelle, $ziel, $maxKante, $engine);
 }
 
 function wl_image(int $id): ?array

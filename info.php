@@ -32,6 +32,7 @@ $sekkiMd = can_manage_meetings() ? readme_secretariat_section() : ''; // nur Sek
 // Pat:innen-Verantwortliche kommen nicht in die Verwaltung – ohne das hier sähen sie
 // die Anleitung zu ihrem eigenen Bereich nirgends.
 $patMd = (is_pat_manager() || can_admin()) ? readme_pat_section() : '';
+$webMd = web_darf() ? readme_website_section() : '';
 
 if ($me && !$tourVisit) mark_infos_seen((int)$me['id']); // Besuch merken -> Dashboard-Hinweis verschwindet (im Rundgang unterdrückt)
 
@@ -93,6 +94,14 @@ page_header('Infos & Anleitung');
   <div class="section-title"><i class="ti ti-heart-handshake"></i> Fürs Pat:innenprogramm</div>
   <div class="card">
     <div class="clamp"><div class="markdown"><?= render_markdown($patMd) ?></div></div>
+    <button type="button" class="clamp-toggle" hidden><i class="ti ti-chevron-down"></i> Mehr anzeigen</button>
+  </div>
+<?php endif; ?>
+
+<?php if ($webMd !== ''): ?>
+  <div class="section-title"><i class="ti ti-world-www"></i> Für die Website</div>
+  <div class="card">
+    <div class="clamp"><div class="markdown"><?= render_markdown($webMd) ?></div></div>
     <button type="button" class="clamp-toggle" hidden><i class="ti ti-chevron-down"></i> Mehr anzeigen</button>
   </div>
 <?php endif; ?>

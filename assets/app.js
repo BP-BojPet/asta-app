@@ -22,7 +22,7 @@
   // Öffnet ein Modal. opts = {title, message, icon, buttons:[{label, class, onClick}],
   //                           list:[{label, sub, href, icon}],   – vertikale Auswahl-Liste (z. B. Sitzungen)
   //                           input:{label, placeholder}}        – Textfeld; Wert kommt als Argument in onClick
-  //                           points:['…']                       – Aufzählung unter der Nachricht (z. B. Hinweise)
+  //                           body:Element                       – formatierter Inhalt (wird kopiert) unter der Nachricht
   //                           check:{label, checked}             – Häkchen; Knopf mit requireCheck erst danach klickbar
   function astaConfirm(opts) {
     var o = ensure();
@@ -61,13 +61,13 @@
       cw.appendChild(document.createTextNode(' ' + (opts.check.label || '')));
       o.querySelector('.modal-msg').after(cw);
     }
-    var oldPts = o.querySelector('.modal-points');
-    if (oldPts) oldPts.remove();
-    if (opts.points && opts.points.length) {
-      var ul = document.createElement('ul');
-      ul.className = 'modal-points';
-      opts.points.forEach(function (p) { var li = document.createElement('li'); li.textContent = p; ul.appendChild(li); });
-      o.querySelector('.modal-msg').after(ul);
+    var oldBody = o.querySelector('.modal-body');
+    if (oldBody) oldBody.remove();
+    if (opts.body) {
+      var bd = document.createElement('div');
+      bd.className = 'modal-body markdown';
+      bd.innerHTML = opts.body.innerHTML;          // fertiges, serverseitig maskiertes HTML
+      o.querySelector('.modal-msg').after(bd);
     }
     if (opts.list && opts.list.length) {
       var wrap = document.createElement('div');
@@ -362,16 +362,15 @@
     // Optionale Checkbox im Dialog: data-confirm-check="Label" (+ data-confirm-check-name,
     // Standard "confirm_check") -> angehakt wird ein Hidden-Feld mit Wert 1 mitgeschickt
     // data-confirm-check-required: Bestätigen geht erst mit Häkchen (z. B. Hinweise zur Raumnutzung).
-    // data-confirm-points='["…","…"]': Aufzählung unter der Nachricht.
+    // data-confirm-body="id": Inhalt dieses Elements (z. B. formatierte Hinweise) im Dialog zeigen.
     var checkLabel = f.getAttribute('data-confirm-check');
     var mussHaken = !!checkLabel && f.hasAttribute('data-confirm-check-required');
-    var punkte = null;
-    try { punkte = JSON.parse(f.getAttribute('data-confirm-points') || 'null'); } catch (err) { punkte = null; }
+    var koerper = f.getAttribute('data-confirm-body') ? document.getElementById(f.getAttribute('data-confirm-body')) : null;
     astaConfirm({
       title: f.getAttribute('data-confirm-title') || 'Bist du sicher?',
       icon: f.getAttribute('data-confirm-icon') || (danger ? 'ti-alert-triangle' : 'ti-help-circle'),
       message: msg,
-      points: Array.isArray(punkte) ? punkte : undefined,
+      body: koerper || undefined,
       check: checkLabel ? { label: checkLabel } : undefined,
       buttons: [
         { label: f.getAttribute('data-confirm-cancel') || 'Abbrechen', class: 'secondary' },
@@ -2469,4 +2468,38 @@
     if (jetzt) jetzt.className = 'ti ti-' + t.value;
   });
   if (window.ASTA_NEU_VORSCHAU) setTimeout(function () { oeffnen(window.ASTA_NEU_VORSCHAU); }, 300);
+})();
+
+/* Formatier-Knöpfe über einem Textfeld: <div class="fmt-leiste" data-fmt-for="id"> mit
+   <button data-fmt="fett|ueberschrift|liste|link">. Schreibt die Markdown-Zeichen, die render_markdown
+   versteht – wer sie kennt, tippt sie einfach selbst. */
+(function () {
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('.fmt-leiste [data-fmt]') : null;
+    if (!b) return;
+    e.preventDefault();
+    var ta = document.getElementById(b.closest('.fmt-leiste').getAttribute('data-fmt-for'));
+    if (!ta) return;
+    var v = ta.value, a = ta.selectionStart, z = ta.selectionEnd, art = b.getAttribute('data-fmt');
+    if (art === 'fett') {
+      var sel = v.slice(a, z) || 'fett';
+      ta.value = v.slice(0, a) + '**' + sel + '**' + v.slice(z);
+      ta.setSelectionRange(a + 2, a + 2 + sel.length);
+    } else if (art === 'link') {
+      var txt = v.slice(a, z) || 'Linktext';
+      ta.value = v.slice(0, a) + '[' + txt + '](https://)' + v.slice(z);
+      ta.setSelectionRange(a + txt.length + 3, a + txt.length + 11);  // „https://" markiert: gleich überschreiben
+    } else {
+      var vor = art === 'ueberschrift' ? '## ' : '- ';
+      var start = v.lastIndexOf('\n', a - 1) + 1;           // Anfang der ersten markierten Zeile
+      var block = v.slice(start, z).split('\n').map(function (zeile) {
+        zeile = zeile.replace(/^(#{1,6}\s+|[-*]\s+)/, '');  // vorhandene Markierung ersetzen
+        return vor + zeile;
+      }).join('\n');
+      ta.value = v.slice(0, start) + block + v.slice(z);
+      ta.setSelectionRange(start + block.length, start + block.length);
+    }
+    ta.focus();
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 })();

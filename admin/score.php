@@ -249,7 +249,8 @@ $rsvpAbg = $selMeeting ? meeting_rsvp_lists((int)$selMeeting['id'])['abgemeldet'
   <?php if (!$pastMeetings): ?>
     <p class="empty"><i class="ti ti-info-circle"></i> Noch keine vergangene Sitzung seit dem Zählbeginn.</p>
   <?php else: ?>
-    <form method="get" style="margin-bottom:.7rem">
+    <form method="get" action="score.php#noshow" style="margin-bottom:.7rem">
+      <input type="hidden" name="t" value="basis"><?php /* sonst landet die Auswahl im ersten Reiter (Eventscore) */ ?>
       <label for="noshow-sel" class="small">Sitzung</label>
       <select id="noshow-sel" name="noshow" onchange="this.form.submit()">
         <?php foreach ($pastMeetings as $pm): ?>

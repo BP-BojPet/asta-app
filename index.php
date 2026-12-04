@@ -23,7 +23,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect($back);
     }
 
-    if ($action === 'add_termin' && $me) {
+    if (($action === 'add_termin' || $action === 'edit_termin') && $me) {
+        $tid = (int)($_POST['id'] ?? 0);
         $title = trim((string)($_POST['title'] ?? ''));
         $allDay = isset($_POST['all_day']);
         $start = norm_dtl((string)($_POST['starts_at'] ?? ''));
@@ -34,12 +35,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $desc = trim((string)($_POST['description'] ?? ''));
         $audience = (string)($_POST['audience'] ?? 'self');
         $memberIds = array_map('intval', (array)($_POST['members'] ?? []));
-        if ($title === '') {
-            flash('Bitte gib dem Termin einen Titel.', 'error');
-        } elseif (!$start) {
-            flash('Bitte Datum/Uhrzeit des Termins angeben.', 'error');
-        } elseif ($audience === 'members' && !$memberIds) {
-            flash('Bitte wähle mindestens eine Person aus – oder stelle den Termin auf „Nur für mich" bzw. „Für alle".', 'error');
+        $fehler = '';
+        if ($title === '') $fehler = 'Bitte gib dem Termin einen Titel.';
+        elseif (!$start) $fehler = 'Bitte Datum/Uhrzeit des Termins angeben.';
+        elseif ($audience === 'members' && !$memberIds) $fehler = 'Bitte wähle mindestens eine Person aus – oder stelle den Termin auf „Nur für mich" bzw. „Für alle".';
+        elseif ($action === 'edit_termin' && !termin_update($tid, $me, $title, $start, $end, $allDay, $loc, $desc, $audience, $memberIds)) $fehler = 'Diesen Termin kannst du nicht ändern.';
+        if ($fehler !== '') {
+            flash($fehler, 'error');
+            // Beim Bearbeiten zurück ins geöffnete Formular statt auf ein leeres
+            if ($action === 'edit_termin') redirect('index.php?termin=' . $tid . (($_POST['ret'] ?? '') !== '' ? '&' . ltrim((string)$_POST['ret'], '?') : '') . '#panel-termin');
+        } elseif ($action === 'edit_termin') {
+            flash('Termin gespeichert.', 'success');
         } else {
             termin_create($meId, $title, $start, $end, $allDay, $loc, $desc, $audience, $memberIds);
             flash('Termin im Kalender angelegt.', 'success');
@@ -161,8 +167,11 @@ foreach ($meetings as $m) {
         'title' => ($m['cancelled'] ? '(ausgefallen) ' : '') . meeting_label($m), 'url' => 'meeting.php?id=' . (int)$m['id']]
         + $timeinfo($m['starts_at'], meeting_ends_at($m));
 }
-// Freie Termine (für mich / ausgewählte Personen / alle) – ganztägig spannt über mehrere Tage
+// Freie Termine (für mich / ausgewählte Personen / alle) – ganztägig spannt über mehrere Tage.
+// Eigene führen ins Bearbeiten-Formular unter dem Kalender.
+$terminRet = $view === 'week' ? 'view=week&d=' . $rangeFrom : 'ym=' . substr($rangeFrom, 0, 7);
 foreach ($termine as $t) {
+    $tUrl = termin_can_manage($t, $me) ? 'index.php?termin=' . (int)$t['id'] . '&' . $terminRet . '#panel-termin' : null;
     $tip = trim((string)($t['location'] ?? '')) !== '' ? '📍 ' . $t['location'] : '';
     if (trim((string)($t['description'] ?? '')) !== '') $tip = trim($tip . ' · ' . $t['description'], ' ·');
     if (!empty($t['all_day'])) {
@@ -171,12 +180,12 @@ foreach ($termine as $t) {
         $d = new DateTime($from); $end = new DateTime($to);
         while ($d <= $end) {
             $byDay[$d->format('Y-m-d')][] = ['type' => 'termin', 'title' => $t['title'],
-                'url' => null, 'tip' => $tip, 'allday' => true, 'startMin' => null, 'endMin' => null];
+                'url' => $tUrl, 'tip' => $tip, 'allday' => true, 'startMin' => null, 'endMin' => null];
             $d->modify('+1 day');
         }
     } else {
         $d = substr((string)$t['starts_at'], 0, 10);
-        $byDay[$d][] = ['type' => 'termin', 'title' => $t['title'], 'url' => null, 'tip' => $tip]
+        $byDay[$d][] = ['type' => 'termin', 'title' => $t['title'], 'url' => $tUrl, 'tip' => $tip]
             + $timeinfo($t['starts_at'], $t['ends_at']);
     }
 }
@@ -419,6 +428,12 @@ if ($view === 'week') {
 <?php if ($me):
     $retQS = $view === 'week' ? 'view=week&d=' . $rangeFrom : 'ym=' . substr($rangeFrom, 0, 7);
     $myTermine = termine_mine_upcoming($meId);
+    // ?termin=ID: denselben Formularbereich zum Bearbeiten öffnen (nur Ersteller:in oder Admin)
+    $editT = isset($_GET['termin']) ? termin_get((int)$_GET['termin']) : null;
+    if ($editT && !termin_can_manage($editT, $me)) $editT = null;
+    $editMembers = $editT ? termin_member_ids((int)$editT['id']) : [];
+    $tv = fn (string $k): string => $editT ? (string)($editT[$k] ?? '') : '';
+    $tAud = $editT ? (string)$editT['audience'] : 'self';
     $pickMembers = array_values(array_filter(members_all(), fn($x) => (int)$x['id'] !== $meId));
 ?>
 <div id="kal-optionen" class="kal-actions">
@@ -442,45 +457,55 @@ if ($view === 'week') {
   </div>
 </div>
 
-<div id="panel-termin" class="card" hidden>
-  <div class="section-title" style="margin-top:0;font-size:1.05rem"><i class="ti ti-calendar-pin"></i> Termin anlegen</div>
+<div id="panel-termin" class="card"<?= $editT ? '' : ' hidden' ?>>
+  <div class="section-title" style="margin-top:0;font-size:1.05rem"><i class="ti <?= $editT ? 'ti-pencil' : 'ti-calendar-pin' ?>"></i> <?= $editT ? 'Termin bearbeiten' : 'Termin anlegen' ?></div>
+  <?php if (!$editT): ?>
   <p class="small muted" style="margin-top:0">Ein freier Kalender-Termin – nur für dich, für ausgewählte Personen oder für alle. Erscheint bei den betreffenden Leuten im Kalender und im Kalender-Abo.</p>
+  <?php endif; ?>
   <form method="post" id="termin-form">
-    <?= csrf_field() ?><input type="hidden" name="action" value="add_termin"><input type="hidden" name="ret" value="<?= h($retQS) ?>">
+    <?= csrf_field() ?><input type="hidden" name="action" value="<?= $editT ? 'edit_termin' : 'add_termin' ?>"><input type="hidden" name="ret" value="<?= h($retQS) ?>">
+    <?php if ($editT): ?><input type="hidden" name="id" value="<?= (int)$editT['id'] ?>"><?php endif; ?>
     <label for="t_title">Titel</label>
-    <input type="text" name="title" id="t_title" required placeholder="z. B. Redaktionstreffen, Geburtstag, Frist …">
+    <input type="text" name="title" id="t_title" required placeholder="z. B. Redaktionstreffen, Geburtstag, Frist …" value="<?= h($tv('title')) ?>">
     <div class="field-row">
       <div>
         <label for="t_start">Start</label>
-        <input type="text" class="fp-datetime" name="starts_at" id="t_start" placeholder="Datum &amp; Uhrzeit">
+        <input type="text" class="fp-datetime" name="starts_at" id="t_start" placeholder="Datum &amp; Uhrzeit" value="<?= h(substr($tv('starts_at'), 0, 16)) ?>">
       </div>
       <div>
         <label for="t_end">Ende (optional)</label>
-        <input type="text" class="fp-datetime" name="ends_at" id="t_end" placeholder="Datum &amp; Uhrzeit">
+        <input type="text" class="fp-datetime" name="ends_at" id="t_end" placeholder="Datum &amp; Uhrzeit" value="<?= h(substr($tv('ends_at'), 0, 16)) ?>">
       </div>
     </div>
-    <label class="inline" style="margin-top:.5rem"><input type="checkbox" name="all_day" id="t_allday"> <strong>Ganztägig</strong> (Uhrzeit egal; kann über mehrere Tage gehen)</label>
+    <label class="inline" style="margin-top:.5rem"><input type="checkbox" name="all_day" id="t_allday"<?= $editT && !empty($editT['all_day']) ? ' checked' : '' ?>> <strong>Ganztägig</strong> (Uhrzeit egal; kann über mehrere Tage gehen)</label>
     <label for="t_loc" style="margin-top:.5rem">Ort (optional)</label>
-    <input type="text" name="location" id="t_loc" placeholder="z. B. AStA-Büro, online, …">
+    <input type="text" name="location" id="t_loc" placeholder="z. B. AStA-Büro, online, …" value="<?= h($tv('location')) ?>">
     <label for="t_desc">Notiz (optional)</label>
-    <textarea name="description" id="t_desc" rows="2"></textarea>
+    <textarea name="description" id="t_desc" rows="2"><?= h($tv('description')) ?></textarea>
 
     <label style="margin-top:.6rem">Für wen?</label>
     <div class="btn-row" role="radiogroup" style="gap:1rem;flex-wrap:wrap">
       <?php foreach (termin_audiences() as $av => $lbl): ?>
-        <label class="inline"><input type="radio" name="audience" value="<?= h($av) ?>" <?= $av === 'self' ? 'checked' : '' ?> onchange="astaTerminAudience(this.value)"> <?= h($lbl) ?></label>
+        <label class="inline"><input type="radio" name="audience" value="<?= h($av) ?>" <?= $av === $tAud ? 'checked' : '' ?> onchange="astaTerminAudience(this.value)"> <?= h($lbl) ?></label>
       <?php endforeach; ?>
     </div>
-    <div id="t_members" hidden style="margin-top:.5rem;border:1px solid var(--line);border-radius:10px;padding:.6rem;max-height:230px;overflow:auto">
+    <div id="t_members"<?= $tAud === 'members' ? '' : ' hidden' ?> style="margin-top:.5rem;border:1px solid var(--line);border-radius:10px;padding:.6rem;max-height:230px;overflow:auto">
       <p class="small muted" style="margin:0 0 .4rem">Wer soll den Termin sehen? (Du selbst siehst ihn ohnehin.)</p>
       <div class="member-pick">
         <?php foreach ($pickMembers as $pm): ?>
-          <label class="inline mp-item"><input type="checkbox" name="members[]" value="<?= (int)$pm['id'] ?>"> <?= h($pm['name']) ?></label>
+          <label class="inline mp-item"><input type="checkbox" name="members[]" value="<?= (int)$pm['id'] ?>"<?= in_array((int)$pm['id'], $editMembers, true) ? ' checked' : '' ?>> <?= h($pm['name']) ?></label>
         <?php endforeach; ?>
       </div>
     </div>
 
-    <div class="btn-row" style="margin-top:.8rem"><button class="btn" type="submit"><i class="ti ti-calendar-plus"></i> Termin anlegen</button></div>
+    <div class="btn-row" style="margin-top:.8rem">
+      <?php if ($editT): ?>
+        <button class="btn" type="submit"><i class="ti ti-device-floppy"></i> Speichern</button>
+        <a class="btn secondary" href="index.php?<?= h($retQS) ?>#kal-optionen">Abbrechen</a>
+      <?php else: ?>
+        <button class="btn" type="submit"><i class="ti ti-calendar-plus"></i> Termin anlegen</button>
+      <?php endif; ?>
+    </div>
   </form>
   <?php if ($myTermine): ?>
   <div class="section-title" style="font-size:1.05rem;border-top:1px solid var(--line);padding-top:.8rem"><i class="ti ti-list"></i> Meine kommenden Termine</div>
@@ -492,8 +517,9 @@ if ($view === 'week') {
           <span class="badge badge-event"><?= h(termin_audience_label($t)) ?></span>
           <br><span class="small muted"><i class="ti ti-calendar"></i> <?= h(!empty($t['all_day']) ? fmt_date(substr((string)$t['starts_at'],0,10)) . (($t['ends_at'] ?? '') ? ' – ' . fmt_date(substr((string)$t['ends_at'],0,10)) : '') . ' · ganztägig' : fmt_slot($t['starts_at'], $t['ends_at'])) ?><?php if (trim((string)$t['location']) !== ''): ?> · <?= h($t['location']) ?><?php endif; ?></span>
         </td>
-        <td style="text-align:right;vertical-align:top">
-          <form method="post" data-confirm="Diesen Termin löschen?" data-confirm-danger data-confirm-ok="Löschen">
+        <td style="text-align:right;vertical-align:top;white-space:nowrap">
+          <a class="btn secondary small" href="index.php?termin=<?= (int)$t['id'] ?>&amp;<?= h($retQS) ?>#panel-termin" title="Termin bearbeiten" aria-label="Termin bearbeiten"><i class="ti ti-pencil"></i></a>
+          <form method="post" style="display:inline" data-confirm="Diesen Termin löschen?" data-confirm-danger data-confirm-ok="Löschen">
             <?= csrf_field() ?><input type="hidden" name="action" value="del_termin"><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><input type="hidden" name="ret" value="<?= h($retQS) ?>">
             <button class="btn danger small" type="submit" title="Termin löschen" aria-label="Termin löschen"><i class="ti ti-trash"></i></button>
           </form>

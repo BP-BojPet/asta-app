@@ -135,7 +135,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $endsAt   = trim((string)($_POST['ends_at'] ?? ''));
         if ($endsAt === '' || ($startsAt !== '' && $endsAt < $startsAt)) $endsAt = $startsAt;
         $maxShifts = trim((string)($_POST['max_shifts'] ?? '')) === '' ? null : max(1, (int)$_POST['max_shifts']);
-        $st = db()->prepare('UPDATE events SET title=?, description=?, max_shifts_per_member=?, deadline=?, starts_at=?, ends_at=?, important=?, req_label=?, req_label2=?, req_label3=?, closed=? WHERE id=?');
+        // Zeitpunkt des Schließens merken (für den Eventscore): beim Schließen setzen, beim Öffnen leeren
+        $zu = isset($_POST['closed']);
+        $closedAt = $zu ? (!empty($event['closed']) && !empty($event['closed_at']) ? (string)$event['closed_at'] : date('Y-m-d H:i:s')) : null;
+        $st = db()->prepare('UPDATE events SET title=?, description=?, max_shifts_per_member=?, deadline=?, starts_at=?, ends_at=?, important=?, req_label=?, req_label2=?, req_label3=?, closed=?, closed_at=? WHERE id=?');
         $st->execute([
             trim((string)($_POST['title'] ?? '')),
             trim((string)($_POST['description'] ?? '')),
@@ -147,7 +150,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             trim((string)($_POST['req_label'] ?? '')),
             trim((string)($_POST['req_label2'] ?? '')),
             trim((string)($_POST['req_label3'] ?? '')),
-            isset($_POST['closed']) ? 1 : 0,
+            $zu ? 1 : 0,
+            $closedAt,
             $id,
         ]);
         flash('Event gespeichert.', 'success');
@@ -388,10 +392,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $del = db()->prepare('DELETE FROM assignments WHERE slot_id = ? AND member_id = ?');
         $ins = db()->prepare('INSERT OR IGNORE INTO assignments(slot_id, member_id) VALUES(?,?)');
+        // Neu einteilen ohne „Ja"/„Evtl." (also nach „Nein" oder ohne Abstimmung) dürfen nur Vorsitz und Admin.
+        $antworten = event_responses($id);
+        $abgewiesen = 0;
         foreach ($slots as $s) {
             $slotId = (int)$s['id'];
             $cur = array_keys($before[$slotId] ?? []);
             $desired = array_values(array_filter(array_map('intval', (array)($picks[$slotId] ?? [])), fn($mid) => (bool)member_get($mid)));
+            if (!can_admin()) {
+                $vorher = count($desired);
+                $desired = array_values(array_filter($desired, fn ($mid) => in_array($mid, $cur, true)
+                    || in_array($antworten[$slotId][$mid]['status'] ?? '', ['yes', 'maybe'], true)));
+                $abgewiesen += $vorher - count($desired);
+            }
             foreach ($cur as $mid)     if (!in_array($mid, $desired, true)) $del->execute([$slotId, $mid]);
             foreach ($desired as $mid) if (!in_array($mid, $cur, true))     $ins->execute([$slotId, $mid]);
         }
@@ -416,6 +429,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$new) { if (!empty($wasNotified[$mid])) $removed[] = (int)$mid; }
             elseif (!empty($wasNotified[$mid])) { $resetStmt->execute([(int)$mid, $id]); }
         }
+        if ($abgewiesen > 0) flash('Personen ohne Zusage einteilen dürfen nur Vorsitz und Admin – ' . $abgewiesen . ' Häkchen wurden nicht übernommen.', 'error');
         // Speichern = veröffentlichen: ab jetzt sehen Mitglieder ihren Plan (Dashboard, Kalender, iCal …).
         // Der einzige Unterschied der beiden Optionen ist, ob zusätzlich eine Mail rausgeht.
         db()->prepare('UPDATE events SET plan_locked = 1 WHERE id = ?')->execute([$id]);
@@ -508,6 +522,7 @@ if (!isset($eTabs[$eTab])) $eTab = 'daten';
     };
     $mname = [];
     foreach (members_all(true) as $m) $mname[(int)$m['id']] = $m['name'];
+    $aktiveIds = array_map(fn ($m) => (int)$m['id'], members_all());   // für „Weitere Personen" im Plan
 ?>
   <h1>Event bearbeiten <?php if (!empty($edit['draft'])): ?><span class="badge badge-draft">Entwurf</span><?php endif; ?></h1>
   <?php if (!empty($edit['draft'])): ?>
@@ -562,7 +577,7 @@ if (!isset($eTabs[$eTab])) $eTab = 'daten';
         <div style="display:flex;align-items:flex-end">
           <label class="wl-sw slim"><input type="checkbox" name="closed" <?= $edit['closed'] ? 'checked' : '' ?>>
             <span class="wl-sw-track" aria-hidden="true"></span>
-            <span class="wl-sw-txt"><strong>abgeschlossen</strong></span></label>
+            <span class="wl-sw-txt"><strong>abgeschlossen</strong> <span class="small muted">– Abstimmen geht nicht mehr; schließt du vor der Frist, kostet Nicht-Abstimmen keine Punkte</span></span></label>
         </div>
       </div>
       <label class="wl-sw"><input type="checkbox" name="important" <?= !empty($edit['important']) ? 'checked' : '' ?>>
@@ -836,6 +851,34 @@ if (!isset($eTabs[$eTab])) $eTab = 'daten';
                 <?php endforeach; endforeach; ?>
               </div>
             <?php endif; ?>
+            <?php
+              // Alle übrigen aktiven Mitglieder: „nein" gesagt oder gar nicht abgestimmt. Von Hand
+              // einteilbar (z. B. wer kurzfristig eingesprungen ist), grau, damit es eine bewusste Ausnahme bleibt.
+              $imPool = array_merge($poolYes, $poolMaybe, $poolAssigned);
+              $weitere = [];
+              foreach ($aktiveIds as $mid) {
+                  if (in_array($mid, $imPool, true)) continue;
+                  $weitere[$mid] = ($responses[$slotId][$mid]['status'] ?? '') === 'no' ? 'nein' : 'nicht abgestimmt';
+              }
+              uksort($weitere, fn ($x, $y) => strcasecmp((string)($mname[$x] ?? ''), (string)($mname[$y] ?? '')));
+            ?>
+            <?php if ($weitere && can_admin()): ?>
+              <details class="plan-weitere">
+                <summary class="small muted"><i class="ti ti-user-plus"></i> Weitere Personen einteilen (<?= count($weitere) ?>) – „nein" gesagt oder nicht abgestimmt · nur Vorsitz und Admin</summary>
+                <div style="display:flex;flex-wrap:wrap;gap:.45rem 1rem;margin-top:.45rem">
+                  <?php foreach ($weitere as $mid => $warum): $absent = member_absent_on($mid, $s['starts_at']); ?>
+                    <span class="plan-person ausnahme">
+                      <label class="inline">
+                        <input type="checkbox" name="assign[<?= $slotId ?>][]" value="<?= $mid ?>" data-ausnahme="<?= h(($mname[$mid] ?? 'Diese Person') . ($warum === 'nein' ? ' hat für diese Schicht „Nein" gesagt' : ' hat für dieses Event nicht abgestimmt')) ?>">
+                        <?= h($mname[$mid] ?? ('#' . $mid)) ?> <?= $attrBadges($mid) ?>
+                        <span class="pill" style="font-size:.68rem;padding:.05rem .4rem"><?= h($warum) ?></span>
+                        <?php if ($absent): ?><span class="warn-line small" title="an dem Tag abwesend">🌴</span><?php endif; ?>
+                      </label>
+                    </span>
+                  <?php endforeach; ?>
+                </div>
+              </details>
+            <?php endif; ?>
             <?php if ($extNames): ?>
               <div class="small muted" style="margin-top:.5rem"><i class="ti ti-user-plus"></i> extern: <?= h(implode(', ', $extNames)) ?> <span style="opacity:.7">(verwaltest du auf der <a href="../event.php?id=<?= (int)$edit['id'] ?>#externe">Event-Seite</a>)</span></div>
             <?php endif; ?>
@@ -848,6 +891,20 @@ if (!isset($eTabs[$eTab])) $eTab = 'daten';
         </div>
       </form>
       <script>
+        // Einteilen ohne Zusage: erst nach ausdrücklicher Bestätigung angehakt lassen.
+        document.querySelectorAll('#planform input[data-ausnahme]').forEach(function (cb) {
+          cb.addEventListener('change', function () {
+            if (!cb.checked || !window.astaConfirm) return;
+            cb.checked = false;
+            astaConfirm({
+              title: 'Ohne Zusage einteilen?', icon: 'ti-alert-triangle',
+              message: cb.getAttribute('data-ausnahme') + '. Nur einteilen, wenn das mit der Person abgesprochen ist – z. B. weil sie eingesprungen ist. '
+                + 'Nach dem Veröffentlichen steht die Schicht in ihrem Dashboard, Kalender und Abo, und sie bekommt dafür die Schichtpunkte.',
+              buttons: [{ label: 'Abbrechen', class: 'secondary' },
+                        { label: 'Trotzdem einteilen', onClick: function () { cb.checked = true; } }]
+            });
+          });
+        });
         // Schloss-Häkchen: Fixieren impliziert „eingeteilt" (linkes Häkchen mitsetzen) + Optik aktualisieren.
         document.querySelectorAll('#planform .lockcb').forEach(function (cb) {
           cb.addEventListener('change', function () {

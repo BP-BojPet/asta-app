@@ -136,6 +136,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash('Alle Terminumfragen samt Vorschlägen und Rückmeldungen gelöscht.', 'success');
             }
             break;
+        case 'del_website':
+            if (side_db_exists('website')) {
+                require_once __DIR__ . '/../website-db.php';
+                // Versionen hängen per ON DELETE CASCADE an den Seiten.
+                // Versionen und Dokument-Fassungen ebenso (doc_files hängt an docs).
+                foreach (['pages', 'media', 'docs', 'redirects', 'log'] as $t) web_db()->exec('DELETE FROM ' . $t);
+                foreach ((array)glob(WEB_MEDIEN_DIR . '/*.{jpg,webp}', GLOB_BRACE) as $f) @unlink((string)$f);
+                foreach ((array)glob(WEB_DOK_DIR . '/*') as $f) if (is_file((string)$f)) @unlink((string)$f);
+                web_setting_set('beitraege_seite', '0');
+                flash('Website-Inhalte geleert: Seiten, Beiträge samt Versionen, Bilder, Dokumente, Weiterleitungen und Protokoll. Online bleibt die zuletzt veröffentlichte Ausgabe stehen, bis jemand neu veröffentlicht.', 'success');
+            }
+            break;
         case 'del_mailpool':
             mail_pool_db()->exec('DELETE FROM sends');
             flash('Mail-Konto geleert. Achtung: Das Tageskontingent steht damit wieder auf voll, obwohl die Mails beim Hoster längst gezählt sind.', 'success');
@@ -280,6 +292,13 @@ page_header('Daten löschen', true);
       'Mails in der Warteschlange' => "SELECT COUNT(*) FROM pat_mailqueue WHERE status IN ('queued','sending')",
       'Fragen aus dem Formular'    => 'SELECT COUNT(*) FROM pat_messages',
     ]],
+    'website' => ['Website', [
+      'Seiten'            => 'SELECT COUNT(*) FROM pages',
+      'davon online'      => "SELECT COUNT(*) FROM pages WHERE status = 'live'",
+      'Gespeicherte Versionen' => 'SELECT COUNT(*) FROM page_versions',
+      'Bilder'            => 'SELECT COUNT(*) FROM media',
+      'Weiterleitungen'   => 'SELECT COUNT(*) FROM redirects',
+    ]],
     'umfrage' => ['Umfragen', [
       'Umfragen'          => 'SELECT COUNT(*) FROM polls',
       'Abgegebene Stimmen'=> 'SELECT COUNT(*) FROM ballots',
@@ -305,7 +324,7 @@ page_header('Daten löschen', true);
 ?>
 <div class="card">
   <h2>Öffentliche Bereiche (eigene Datenbanken)</h2>
-  <p class="muted small" style="margin-top:0">Pat:innenprogramm, Umfragen, externe Events und der Terminplaner liegen <strong>nicht</strong> in
+  <p class="muted small" style="margin-top:0">Pat:innenprogramm, Website, Umfragen, externe Events und der Terminplaner liegen <strong>nicht</strong> in
     <code>data/asta.sqlite</code>, sondern jeweils in einer eigenen Datei. „Alles zurücksetzen" weiter unten fasst sie
     deshalb <strong>nicht</strong> an – eine laufende öffentliche Anmeldung soll nicht mit verschwinden, weil jemand die
     interne Stammliste leeren wollte.</p>
@@ -328,6 +347,7 @@ page_header('Daten löschen', true);
             if ($modul === 'pat') del_button('del_pat', 'Pat:innenprogramm leeren', 'Wirklich ALLE Durchgänge, Anmeldungen, Studiengänge und Fragen des Pat:innenprogramms löschen? Die Einstellungen und Texte bleiben.');
             if ($modul === 'umfrage') del_button('del_umfragen', 'Alle Umfragen löschen', 'Wirklich ALLE Umfragen löschen – samt Ergebnissen, wartenden Stimmen und dem Verzeichnis, wer schon abgestimmt hat? Ergebnisse sind danach nicht wiederherstellbar.');
             if ($modul === 'extern') del_button('del_extern', 'Alle externen Events löschen', 'Wirklich ALLE externen Events löschen – samt Anmeldungen, Gruppen, Stationen und Fahrplänen? Die angemeldeten Studierenden bekommen davon keine Nachricht.');
+            if ($modul === 'website') del_button('del_website', 'Website-Inhalte leeren', 'Wirklich ALLE Seiten und Beiträge der Website samt Versionen, Bildern, Dokumenten und Weiterleitungen löschen? Die zuletzt veröffentlichte Ausgabe bleibt online, bis jemand neu veröffentlicht – dann besteht die Website nur noch aus dem leeren Gerüst. Die Einstellungen bleiben.');
             if ($modul === 'termin') del_button('del_termine', 'Alle Terminumfragen löschen', 'Wirklich ALLE Terminumfragen löschen – auch die von Fachschaften und Gruppen, die gerade laufen? Deren Links führen danach ins Leere, und niemand bekommt eine Nachricht darüber.');
           ?>
         </div>

@@ -183,6 +183,15 @@ function migrate_schema(PDO $pdo): void
     if (!in_array('vote_penalty', $cols('events'), true)) {
         $pdo->exec('ALTER TABLE events ADD COLUMN vote_penalty INTEGER NOT NULL DEFAULT 1');
     }
+    // Wann „abgeschlossen" gesetzt wurde. Vor Ablauf der Frist geschlossen = wer nicht abgestimmt
+    // hat, konnte es nicht mehr – dann kein Abzug. Bestehende, schon geschlossene Events mit Frist
+    // in der Zukunft sind sicher vorzeitig geschlossen; bei abgelaufener Frist ist der Zeitpunkt
+    // unbekannt, sie behalten ihre Wertung.
+    if (!in_array('closed_at', $cols('events'), true)) {
+        $pdo->exec('ALTER TABLE events ADD COLUMN closed_at TEXT');
+        $pdo->exec("UPDATE events SET closed_at = datetime('now','localtime')
+                    WHERE closed = 1 AND deadline IS NOT NULL AND deadline <> '' AND deadline >= date('now','localtime')");
+    }
     $memberCols = $cols('members');
     if (!in_array('is_admin', $memberCols, true)) {
         $pdo->exec('ALTER TABLE members ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
@@ -5442,6 +5451,7 @@ function app_places(): array
         'a_termin'     => ['url' => 'admin/terminplaner.php', 'label' => 'Terminplaner',              'icon' => 'ti-calendar-plus', 'darf' => $admin],
         'a_extern'     => ['url' => 'extern.php',            'label' => 'Externe Events',             'icon' => 'ti-world',         'darf' => static fn(): bool => extern_can_manage(null)],
         'a_waslaeuft'  => ['url' => 'veranstaltungen.php',   'label' => 'was.läuft',                  'icon' => 'ti-calendar-star', 'darf' => static fn(): bool => wl_can_manage()],
+        'a_website'    => ['url' => 'website.php',           'label' => 'Website',                    'icon' => 'ti-world-www',     'darf' => static fn(): bool => web_darf()],
     ];
 }
 
@@ -8886,7 +8896,7 @@ function mail_budget_card(): void
  */
 function zust_bereiche(): array
 {
-    return ['waslaeuft' => 'was.läuft', 'extern' => 'Externe Events', 'pat' => 'Pat:innenprogramm'];
+    return ['waslaeuft' => 'was.läuft', 'extern' => 'Externe Events', 'pat' => 'Pat:innenprogramm', 'website' => 'Website'];
 }
 
 /** Wo liegt was? Ein Zugriffspaar je Bereich – Umfragen sind der Sonderfall mit eigener DB. */
@@ -8910,6 +8920,7 @@ function zust_speicher(string $bereich): array
         'waslaeuft' => ['wl_referate', 'wl_referate_set'],
         'extern'    => ['extern_referate', 'extern_referate_set'],
         'pat'       => [null, null],
+        'website'   => [null, null],
     ];
     [$get, $set] = $paare[$bereich] ?? [null, null];
     return [
@@ -9232,6 +9243,14 @@ function pat_managers_set(array $ids): void
 {
     $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($i) => $i > 0)));
     setting_set('pat_managers', json_encode($ids));
+}
+
+/** Darf die angemeldete Person die Website pflegen (und veröffentlichen)? Vorsitz und Admin immer. */
+function web_darf(): bool
+{
+    if (can_admin()) return true;
+    $m = current_member();
+    return $m !== null && zust_darf('website', $m);
 }
 
 /** Ist das Mitglied (ohne Argument: das angemeldete) Verantwortliche:r des Pat:innenprogramms? */
@@ -10234,6 +10253,9 @@ function readme_secretariat_section(): string { return readme_section('## Für d
 /** Pat:innenprogramm-Abschnitt (Infos-Seite, nur Verantwortliche – sonst kämen sie nicht dran). */
 function readme_pat_section(): string { return readme_section('## Für das Pat:innenprogramm'); }
 
+/** Website-Abschnitt (Infos-Seite, nur wer die Website pflegt). */
+function readme_website_section(): string { return readme_section('## Für die Website'); }
+
 /** Alle Info-Einträge (mit angehängten Dateien), in gepflegter Reihenfolge. */
 /**
  * Wichtige Informationen inkl. Dateien.
@@ -11174,6 +11196,14 @@ function deadline_passed(?string $deadline): bool
 {
     if (!$deadline) return false;
     return $deadline < date('Y-m-d');
+}
+
+/** Wurde die Abstimmung von Hand geschlossen, bevor die Frist ablief (Frist-Tag zählt noch dazu)? */
+function event_vorzeitig_geschlossen(array $event): bool
+{
+    $zu = substr(trim((string)($event['closed_at'] ?? '')), 0, 10);
+    $frist = substr(trim((string)($event['deadline'] ?? '')), 0, 10);
+    return !empty($event['closed']) && $zu !== '' && $frist !== '' && $zu <= $frist;
 }
 
 /** Event gesperrt = manuell abgeschlossen ODER Frist abgelaufen. */
@@ -12706,7 +12736,7 @@ function score_since(): string { return (string)setting_get('score_since', ''); 
 function scored_events(string $orderBy = ''): array
 {
     $since = score_since();
-    $sql = "SELECT id, title, important, deadline, plan_locked, vote_penalty FROM events WHERE draft = 0 AND deadline IS NOT NULL AND deadline <> '' AND deadline < date('now','localtime')";
+    $sql = "SELECT id, title, important, deadline, plan_locked, vote_penalty, closed, closed_at FROM events WHERE draft = 0 AND deadline IS NOT NULL AND deadline <> '' AND deadline < date('now','localtime')";
     $params = [];
     if ($since !== '') { $sql .= ' AND deadline >= ?'; $params[] = $since; }
     if ($orderBy !== '') $sql .= ' ORDER BY ' . $orderBy;
@@ -12718,8 +12748,9 @@ function scored_events(string $orderBy = ''): array
 /**
  * Die EINZIGE Stelle, an der die Eventscore-Regeln eines Events für ein Mitglied stehen:
  *  - eingeteilt: +1/Schicht (+2 bei >2 h), pro Event auf `event_score_cap()` gedeckelt
- *  - gar nicht abgestimmt: −2 (0, wenn die Frist in einer Wartung lag – da ging Abstimmen nicht –
- *    oder das Event ohne diesen Abzug angelegt ist: events.vote_penalty = 0)
+ *  - gar nicht abgestimmt: −2 (0, wenn die Frist in einer Wartung lag – da ging Abstimmen nicht –,
+ *    wenn die Abstimmung vor Ablauf der Frist geschlossen wurde (events.closed_at) oder das Event
+ *    ohne diesen Abzug angelegt ist: events.vote_penalty = 0)
  *  - verfügbar-aber-nicht-eingeteilt / überall „nein": 0
  * Frist vor dem Beitritt: Die Schutzregel verhindert nur Abzüge. Eingeteilte Schichten und Orga-Punkte
  * zählen trotzdem (gearbeitet ist gearbeitet); sonst gibt die Funktion null zurück, das Event zählt dann nicht.
@@ -12756,6 +12787,7 @@ function score_event_for_member(array $event, array $slots, array $resp, array $
     if ($vorBeitritt) return null; // ohne Einteilung zählt ein Event vor dem Beitritt nicht – also auch kein Abzug
     if (!$responded) {
         if (isset($event['vote_penalty']) && !(int)$event['vote_penalty']) return ['points' => 0, 'shifts' => 0, 'reason' => 'nicht abgestimmt – bei diesem Event ohne Abzug'];
+        if (event_vorzeitig_geschlossen($event)) return ['points' => 0, 'shifts' => 0, 'reason' => 'nicht abgestimmt – die Abstimmung wurde vor Ablauf der Frist geschlossen'];
         return wartung_im_zeitraum(substr((string)$event['deadline'], 0, 10))
             ? ['points' => 0, 'shifts' => 0, 'reason' => 'nicht abgestimmt – die Frist lag in einer Wartung']
             : ['points' => -2, 'shifts' => 0, 'reason' => 'nicht abgestimmt'];
@@ -13605,6 +13637,36 @@ function termin_can_manage(array $t, ?array $me): bool
 {
     if (!$me) return false;
     return (int)$t['created_by'] === (int)$me['id'] || !empty($me['is_admin']);
+}
+
+/**
+ * Termin ändern (nur Ersteller:in oder Admin). Gleiche Felder wie termin_create(); die Liste der
+ * Personen wird bei audience='members' ersetzt, sonst geleert. Gibt true bei Erfolg.
+ */
+function termin_update(int $id, ?array $me, string $title, string $startsAt, ?string $endsAt, bool $allDay, string $location, string $description, string $audience, array $memberIds = []): bool
+{
+    $t = termin_get($id);
+    if (!$t || !termin_can_manage($t, $me) || $startsAt === '') return false;
+    if (!array_key_exists($audience, termin_audiences())) $audience = 'self';
+    $pdo = db();
+    $eigene = !$pdo->inTransaction();             // im Selbsttest läuft schon eine
+    if ($eigene) $pdo->beginTransaction();
+    try {
+        $pdo->prepare('UPDATE termine SET title = ?, description = ?, location = ?, starts_at = ?, ends_at = ?, all_day = ?, audience = ? WHERE id = ?')
+            ->execute([$title, $description, $location, $startsAt, $endsAt ?: null, $allDay ? 1 : 0, $audience, $id]);
+        $pdo->prepare('DELETE FROM termin_members WHERE termin_id = ?')->execute([$id]);
+        if ($audience === 'members') {
+            $ins = $pdo->prepare('INSERT OR IGNORE INTO termin_members(termin_id, member_id) VALUES(?,?)');
+            foreach (array_unique(array_map('intval', $memberIds)) as $mid) {
+                if ($mid > 0 && $mid !== (int)$t['created_by']) $ins->execute([$id, $mid]);
+            }
+        }
+        if ($eigene) $pdo->commit();
+    } catch (\Throwable $e) {
+        if ($eigene) $pdo->rollBack();
+        throw $e;
+    }
+    return true;
 }
 
 /** Termin löschen (nur Ersteller:in oder Admin). Gibt true bei Erfolg. */
@@ -16812,18 +16874,19 @@ function raum_serie_auslassen(int $id, string $tag): void
 }
 
 /**
- * Hinweise zur Raumnutzung, je Zeile ein Punkt (ein vorangestelltes „-" oder „•" fällt weg).
- * Gepflegt unter „Räume & feste Zeiten", gelten für App und StuPa. Leer = keine Box und keine
- * Bestätigung beim Buchen.
+ * Hinweise zur Raumnutzung als Rohtext (Markdown-Teilmenge wie die Anleitung). Gepflegt unter
+ * „Räume & feste Zeiten", gelten für App und StuPa. Leer = keine Box und keine Bestätigung.
  */
-function raum_hinweise(): array
+function raum_hinweise(): string
 {
-    $out = [];
-    foreach (preg_split('/\R/u', (string)setting_get('raum_hinweise', '')) ?: [] as $z) {
-        $z = trim((string)preg_replace('/^\s*[-–•*]\s*/u', '', (string)$z));
-        if ($z !== '') $out[] = $z;
-    }
-    return $out;
+    return trim((string)setting_get('raum_hinweise', ''));
+}
+
+/** Die Hinweise als HTML – einzelne Zeilenumbrüche bleiben stehen, wie getippt. */
+function raum_hinweise_html(): string
+{
+    $t = raum_hinweise();
+    return $t === '' ? '' : render_markdown($t, true);
 }
 
 /** Rückgabe: Fehlermeldung oder ''. */
@@ -16866,7 +16929,7 @@ function raum_post_verarbeiten(string $seite, int $vonId, bool $verwalter): ?arr
             $fest = $verwalter && !empty($_POST['fest']);
             // Die Bestätigung holt der Dialog beim Buchen ein; hier wird sie erzwungen.
             // Feste Belegungen trägt die Verwaltung für niemanden Bestimmtes ein – ohne Bestätigung.
-            if (!$fest && raum_hinweise() && empty($_POST['hinweise_ok'])) {
+            if (!$fest && raum_hinweise() !== '' && empty($_POST['hinweise_ok'])) {
                 return ['Gebucht ist erst, wenn du die Hinweise zur Raumnutzung bestätigst.', 'error'];
             }
             $tag = $p('tag');
@@ -16973,16 +17036,15 @@ function raum_wochenansicht(array $o): string
     $h .= '</div>';
 
     // Buchen – mit Hinweisen: als Box über dem Formular und noch einmal im Dialog zum Bestätigen
-    $hinweise = raum_hinweise();
+    $hinweise = raum_hinweise_html();
     $h .= '<div class="section-title" id="buchen"><i class="ti ti-calendar-plus"></i> Raum buchen</div><div class="card">';
-    if ($hinweise) {
-        $h .= '<div class="raum-hinweise" role="note"><strong class="raum-hinweise-titel"><i class="ti ti-alert-triangle"></i> Hinweise zur Raumnutzung</strong><ul>';
-        foreach ($hinweise as $z) $h .= '<li>' . h($z) . '</li>';
-        $h .= '</ul></div>';
+    if ($hinweise !== '') {
+        $h .= '<div class="raum-hinweise" role="note"><strong class="raum-hinweise-titel"><i class="ti ti-alert-triangle"></i> Hinweise zur Raumnutzung</strong>'
+            . '<div class="markdown raum-hinweise-text" id="raum-hinweise-inhalt">' . $hinweise . '</div></div>';
     }
     $h .= '<form method="post" class="raum-formular"'
-        . ($hinweise ? ' data-confirm="Gebucht ist der Raum, sobald du die Hinweise bestätigst." data-confirm-title="Hinweise zur Raumnutzung"'
-            . ' data-confirm-icon="ti-alert-triangle" data-confirm-points="' . h((string)json_encode($hinweise, JSON_UNESCAPED_UNICODE)) . '"'
+        . ($hinweise !== '' ? ' data-confirm="Gebucht ist der Raum, sobald du die Hinweise bestätigst." data-confirm-title="Hinweise zur Raumnutzung"'
+            . ' data-confirm-icon="ti-alert-triangle" data-confirm-body="raum-hinweise-inhalt"'
             . ' data-confirm-check="Gelesen – ich halte mich daran." data-confirm-check-name="hinweise_ok" data-confirm-check-required'
             . ' data-confirm-ok="Verbindlich buchen"' : '')
         . '>' . csrf_field() . '<input type="hidden" name="action" value="raum_buchen">'
@@ -18866,12 +18928,13 @@ function md_inline(string $s): string
     return $s;
 }
 
-function render_markdown(string $md): string
+/** $umbrueche = true: Zeilen eines Absatzes bleiben getrennt (für Texte, die Leute in ein Feld tippen). */
+function render_markdown(string $md, bool $umbrueche = false): string
 {
     $lines = explode("\n", str_replace("\r\n", "\n", $md));
     $html = ''; $para = []; $inUl = false; $inOl = false; $inCode = false;
-    $flushPara = function () use (&$para, &$html) {
-        if ($para) { $html .= '<p>' . md_inline(implode(' ', $para)) . '</p>'; $para = []; }
+    $flushPara = function () use (&$para, &$html, $umbrueche) {
+        if ($para) { $html .= '<p>' . ($umbrueche ? implode('<br>', array_map('md_inline', $para)) : md_inline(implode(' ', $para))) . '</p>'; $para = []; }
     };
     $closeLists = function () use (&$inUl, &$inOl, &$html) {
         if ($inUl) { $html .= '</ul>'; $inUl = false; }
@@ -19062,6 +19125,8 @@ function page_header(string $title, bool $admin = false): void
         // sie nur über die getippte Adresse erreichbar. Bei Vorsitz/Admin bleibt er weg, die
         // kommen über die Verwaltung hin und hätten ihn sonst doppelt.
         if (wl_can_manage() && !can_admin()) $navMore[] = ['veranstaltungen.php', 'ti-calendar-star', 'was.läuft'];
+        // Website-Zuständige: gleiche Regel – ihr einziger Weg zur Website-Verwaltung.
+        if (web_darf() && !can_admin()) $navMore[] = ['website.php', 'ti-world-www', 'Website'];
         // Umfragen-Zuständige (Referat je Umfrage): je zuständiger Umfrage ein eigener Punkt
         // MIT DEREN TITEL – wie bei Pat:innen/was.läuft ihr einziger Zugang, denn die
         // Verwaltung selbst weist Mitglieder ohne Orga-Rolle ab. Vorsitz/Admin kommen über

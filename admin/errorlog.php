@@ -2209,10 +2209,13 @@ if ($doTest) {
             'Mitglieder'        => readme_member_section(),
             'Sekretariat'       => readme_secretariat_section(),
             'Pat:innenprogramm' => readme_pat_section(),
+            'Website'           => readme_website_section(),
         ];
         foreach ($sec as $name => $md) st_expect(strlen($md) > 500, 'Kapitel „' . $name . '" fehlt in der README');
         // Mitglieder kommen nicht in die Verwaltung – ein Link dorthin liefe für sie ins Leere.
         st_expect(!str_contains($sec['Mitglieder'], '](admin/'), 'Mitglieder-Kapitel darf nicht in die Verwaltung verlinken');
+        // Website-Zuständige ohne Orga-Rolle kommen ebenfalls nicht in die Verwaltung.
+        st_expect(!str_contains($sec['Website'], '](admin/'), 'Website-Kapitel darf nicht in die Verwaltung verlinken');
         // Das Sekretariat erreicht von der Verwaltung nur die Sitzungs-Seiten.
         preg_match_all('#\]\(admin/([\w.-]+\.php)#', $sec['Sekretariat'], $mSek);
         foreach (array_unique($mSek[1]) as $p) st_expect(in_array($p, ['meetings.php', 'reports.php'], true), 'Sekretariat kann admin/' . $p . ' nicht öffnen');
@@ -3144,7 +3147,7 @@ if ($doTest) {
         // Alle vier Stellen benutzen denselben Baustein – sonst sieht dieselbe Frage
         // viermal anders aus, und das Umschalten fehlt irgendwo.
         foreach ([['../veranstaltungen.php', 'waslaeuft'], ['../extern.php', 'extern'],
-                  ['umfragen.php', 'umfrage:'], ['paten.php', 'pat']] as [$zp, $zk]) {
+                  ['umfragen.php', 'umfrage:'], ['paten.php', 'pat'], ['../website.php', 'website']] as [$zp, $zk]) {
             st_expect(str_contains((string)@file_get_contents(__DIR__ . '/' . $zp), 'zust_picker_html'),
                 $zp . ': die umschaltbare Zuständigkeit (zust_picker_html) fehlt');
         }
@@ -4621,6 +4624,50 @@ if ($doTest) {
             'Die empfohlene Hoster-Grenze passt nicht mehr zu dem, was Mittwald freigeschaltet hat');
         mail_pool_prune();
     });
+    $run('Eventscore: kein Abzug bei vorzeitig geschlossener Abstimmung; Einteilung ohne Zusage', function () {
+        st_expect(in_array('closed_at', array_column(db()->query('PRAGMA table_info(events)')->fetchAll(), 'name'), true),
+            'events.closed_at fehlt – das Nachrüsten per ALTER TABLE greift nicht');
+        $slots = [['id' => 1, 'starts_at' => '2030-01-01 10:00', 'ends_at' => '2030-01-01 11:00']];
+        $ev = ['id' => 0, 'deadline' => '2026-06-10', 'important' => 0, 'vote_penalty' => 1, 'closed' => 1];
+        $r = score_event_for_member($ev + ['closed_at' => '2026-06-08 12:00:00'], $slots, [], [], 999999);
+        st_expect(($r['points'] ?? null) === 0, 'Wer nicht abgestimmt hat, verliert Punkte, obwohl die Abstimmung vor der Frist geschlossen wurde');
+        $r = score_event_for_member($ev + ['closed_at' => '2026-06-12 12:00:00'], $slots, [], [], 999999);
+        st_expect(($r['points'] ?? null) === -2, 'Nach der Frist geschlossen: der Abzug fürs Nicht-Abstimmen fehlt');
+        $r = score_event_for_member(['closed' => 0, 'closed_at' => null] + $ev, $slots, [], [], 999999);
+        st_expect(($r['points'] ?? null) === -2, 'Offenes Event ohne Abstimmung: der Abzug fehlt');
+        $q = (string)@file_get_contents(__DIR__ . '/events.php');
+        st_expect(str_contains($q, 'closed_at=?') && str_contains($q, 'class="plan-weitere"') && str_contains($q, "'nicht abgestimmt'"),
+            'admin/events.php: Schließ-Zeitpunkt wird nicht gespeichert oder „Weitere Personen einteilen" fehlt');
+        // User-Vorgabe: ohne Zusage einteilen nur Vorsitz/Admin – in der Ansicht UND beim Speichern, mit Warnung.
+        st_expect(str_contains($q, '<?php if ($weitere && can_admin()): ?>') && (bool)preg_match('~if \(!can_admin\(\)\) \{\s*\$vorher~', $q)
+            && str_contains($q, "input[data-ausnahme]") && str_contains($q, "'Trotzdem einteilen'"),
+            'Einteilen ohne Zusage ist nicht mehr auf Vorsitz/Admin beschränkt oder die Warnung fehlt');
+        return 'Vorzeitig geschlossen ohne Abzug, sonst −2; Weitere Personen im Plan vorhanden';
+    });
+    $run('Freie Kalender-Termine: anlegen, bearbeiten, Rechte', function () {
+        $pdo = db();
+        $ids = array_map('intval', $pdo->query('SELECT id FROM members ORDER BY id LIMIT 3')->fetchAll(PDO::FETCH_COLUMN));
+        if (count($ids) < 3) return 'übersprungen – weniger als drei Mitglieder';
+        [$a, $b, $c] = $ids;
+        $pdo->beginTransaction();
+        try {
+            $id = termin_create($a, 'Selbsttest', '2030-01-01 10:00', null, false, '', '', 'members', [$b]);
+            st_expect(!termin_update($id, ['id' => $b, 'is_admin' => 0], 'Fremd', '2030-01-01 10:00', null, false, '', '', 'self'),
+                'Wer den Termin nur sieht, darf ihn bearbeiten');
+            st_expect(termin_update($id, ['id' => $a, 'is_admin' => 0], 'Geändert', '2030-01-02 12:00', '2030-01-02 13:00', false, 'Ort', 'Notiz', 'members', [$c]),
+                'Die Ersteller:in kann den eigenen Termin nicht bearbeiten');
+            $t = termin_get($id);
+            st_expect($t['title'] === 'Geändert' && $t['starts_at'] === '2030-01-02 12:00' && $t['location'] === 'Ort' && termin_member_ids($id) === [$c],
+                'termin_update(): Felder oder die Personenliste werden nicht übernommen');
+            termin_update($id, ['id' => $a, 'is_admin' => 0], 'Geändert', '2030-01-02 12:00', null, false, '', '', 'self', [$b]);
+            st_expect(termin_member_ids($id) === [], 'Auf „Nur für mich" gestellt, sehen die zuvor gewählten Personen den Termin weiter');
+        } finally {
+            $pdo->rollBack();
+        }
+        $idx = (string)@file_get_contents(__DIR__ . '/../index.php');
+        st_expect(str_contains($idx, "'edit_termin'") && str_contains($idx, 'termin_can_manage($t, $me)'), 'Kalender: Bearbeiten eigener Termine fehlt');
+        return 'Anlegen, Bearbeiten, Personenliste und Rechte geprüft (nichts gespeichert)';
+    });
     $run('Terminplaner: Trennung, Stimmzettel, Kapazität, Kalenderdatei', function () {
         require_once __DIR__ . '/../termin-db.php';
 
@@ -5938,10 +5985,14 @@ if ($doTest) {
             st_expect(raum_buchung_loeschen($sb, 'stupa', $u, false, false) && raum_buchung_loeschen($ab, 'asta', $m + 999999, true, false),
                 'Eigene Buchung (StuPa) bzw. als Verwaltung löschen geht nicht');
             // Hinweise zur Raumnutzung: Box + Pflicht-Bestätigung im Dialog, und ohne Häkchen kein Buchen
-            setting_set('raum_hinweise', "- Aufräumen\n\n• Fenster zu");
-            st_expect(raum_hinweise() === ['Aufräumen', 'Fenster zu'], 'Die Hinweise zur Raumnutzung werden nicht zeilenweise gelesen');
+            setting_set('raum_hinweise', "## Sauberkeit\n- **Aufräumen**\n\nZeile eins\nZeile zwei <b>x</b>");
+            $hh = raum_hinweise_html();
+            st_expect(str_contains($hh, '<h3>Sauberkeit</h3>') && str_contains($hh, '<li><strong>Aufräumen</strong></li>')
+                      && str_contains($hh, 'Zeile eins<br>Zeile zwei') && !str_contains($hh, '<b>x</b>'),
+                'Die Hinweise zur Raumnutzung werden nicht formatiert (Überschrift, fett, Aufzählung, Umbruch) oder nicht maskiert');
             $ansicht = raum_wochenansicht(['woche' => date('Y-m-d', strtotime('monday this week')), 'self' => 'raeume.php', 'seite' => 'stupa', 'von_id' => $u, 'verwalter' => false, 'fp' => false]);
-            st_expect(str_contains($ansicht, 'class="raum-hinweise"') && str_contains($ansicht, 'data-confirm-check-required')
+            st_expect(str_contains($ansicht, 'class="raum-hinweise"') && str_contains($ansicht, 'id="raum-hinweise-inhalt"')
+                      && str_contains($ansicht, 'data-confirm-body="raum-hinweise-inhalt"') && str_contains($ansicht, 'data-confirm-check-required')
                       && str_contains($ansicht, 'data-confirm-check-name="hinweise_ok"'),
                 'Die Hinweise erscheinen beim Buchen nicht als Box mit Pflicht-Bestätigung');
             $postVorher = $_POST;
@@ -5951,7 +6002,8 @@ if ($doTest) {
             $st = $pdo->prepare("SELECT COUNT(*) FROM room_bookings WHERE room_id = ? AND title = 'Ohne Häkchen'"); $st->execute([$r]);
             st_expect(($antwort[1] ?? '') === 'error' && (int)$st->fetchColumn() === 0, 'Ohne bestätigte Hinweise wurde trotzdem gebucht');
             $js = (string)@file_get_contents(dirname(__DIR__) . '/assets/app.js');
-            st_expect(str_contains($js, "hasAttribute('data-confirm-check-required')") && str_contains($js, 'requireCheck'),
+            st_expect(str_contains($js, "hasAttribute('data-confirm-check-required')") && str_contains($js, 'requireCheck')
+                      && str_contains($js, "getAttribute('data-confirm-body')"),
                 'app.js: Der Bestätigungsdialog kennt das Pflicht-Häkchen nicht mehr');
         } finally {
             $pdo->rollBack();
@@ -5962,6 +6014,250 @@ if ($doTest) {
             'stupa/raeume.php gibt dem StuPa Verwaltungsrechte für Räume');
         st_expect(isset(mail_templates()['raum_gebucht'], mail_templates()['raum_storniert']), 'Die Mailvorlagen der Raumbelegung fehlen');
         return 'feste Zeit, Ausfall, Überschneidung, StuPa-Trennung, Hinweis-Bestätigung geprüft (nichts gespeichert)';
+    });
+    $run('Website: Renderer, Generator, Umschalten und Rückfall', function () {
+        // Die öffentliche Website ist statisch – was hier geprüft wird, kann online nicht mehr
+        // nachträglich abgefangen werden. Alles in einer Transaktion, die am Ende zurückrollt,
+        // und in einem Wegwerf-Ordner statt im echten Ausgabeordner.
+        require_once dirname(__DIR__) . '/website-gen.php';
+        $ctx = ['einst' => web_einstellungen(), 'seiten' => [], 'heute' => date('Y-m-d'),
+                'asset' => fn ($n) => '/_a/' . $n, 'medium' => fn ($d) => '/medien/' . $d, 'link' => fn ($p) => $p];
+
+        // Auszeichnung: kein HTML kommt durch, nur erlaubte Linkziele.
+        $md = web_md("## Titel\n**fett** *schräg* <script>x</script>\n- [gut](https://example.org)\n- [böse](javascript:alert(1))\n\n> Zitat", $ctx);
+        st_expect(!str_contains($md, '<script>') && str_contains($md, '&lt;script&gt;'), 'web_md(): HTML aus dem Text landet ungefiltert in der Website');
+        st_expect(!str_contains($md, 'javascript:') && str_contains($md, 'href="https://example.org"'), 'web_md(): javascript:-Links werden nicht verworfen oder erlaubte fehlen');
+        st_expect(str_contains($md, '<h2>Titel</h2>') && str_contains($md, '<strong>fett</strong>') && str_contains($md, '<em>schräg</em>')
+                  && str_contains($md, '<blockquote>') && str_contains($md, '<ul>'), 'web_md(): Überschrift, fett, kursiv, Liste oder Zitat fehlen');
+        st_expect(web_zeiten("Di 12:00-14:00\nDonnerstag 10.00–11:45\nquatsch") === [2 => [['12:00', '14:00']], 4 => [['10:00', '11:45']]]
+                  && web_zeiten_fehler("Di 12:00-14:00\nquatsch") === ['quatsch'], 'web_zeiten(): Öffnungszeiten werden falsch gelesen');
+        st_expect(web_slug('Gruppen & Projekte – Übersicht') === 'gruppen-und-projekte-uebersicht', 'web_slug(): ' . web_slug('Gruppen & Projekte – Übersicht'));
+
+        // Der Ausgabeordner darf nie die App, ihren Elternordner oder einen fremden Ordner treffen.
+        $app = (string)realpath(dirname(__DIR__));
+        st_expect(web_ausgabe_pruefen($app) !== '' && web_ausgabe_pruefen(dirname($app)) !== '' && web_ausgabe_pruefen($app . '/assets/x') !== ''
+                  && web_ausgabe_pruefen('relativ/pfad') !== '', 'web_ausgabe_pruefen(): App-Ordner oder Webroot würden als Ausgabe angenommen');
+
+        $tmp = sys_get_temp_dir() . '/asta-web-selbsttest-' . bin2hex(random_bytes(4));
+        $pdo = web_db();
+        $pdo->beginTransaction();
+        try {
+            web_setting_set('ausgabe_dir', $tmp);
+            st_expect(web_ausgabe_pruefen($tmp) === '', 'Ein neuer, leerer Ordner wird als Ausgabe abgelehnt');
+            foreach (web_seiten() as $s) web_seite_veroeffentlichen((int)$s['id'], 0);
+            $r1 = web_generieren(0, 'Selbsttest');
+            st_expect($r1['ok'], 'Generieren scheitert: ' . $r1['msg']);
+            $html = (string)@file_get_contents($tmp . '/ausgaben/' . $r1['name'] . '/index.html');
+            st_expect(str_contains($html, '<link rel="stylesheet" href="/_a/website.css') && str_contains($html, '<script src="/_a/website.js'),
+                'Die Startseite lädt Stylesheet oder Skript nicht aus der eigenen Ausgabe');
+            st_expect(!preg_match('~<(script|link|img|iframe)[^>]+(src|href)="(https?:)?//~i', $html), 'Die Startseite lädt etwas von einer fremden Adresse');
+            foreach (array_keys(web_asset_quellen()) as $n) st_expect(is_file($tmp . '/ausgaben/' . $r1['name'] . '/_a/' . $n), 'In der Ausgabe fehlt _a/' . $n);
+            st_expect(is_file($tmp . '/404.html') && is_file($tmp . '/' . WEB_MARKE), 'Fehlerseite oder Ordner-Marke fehlen im Ausgabeordner');
+            $ht = (string)@file_get_contents($tmp . '/.htaccess');
+            st_expect(web_ausgabe_aktiv() === $r1['name'] && str_contains($ht, "ausgaben/{$r1['name']}/\$1index.html [END]")
+                      && str_contains($ht, 'RewriteRule ^ausgaben(/|$) - [R=404,L]') && str_contains($ht, 'Content-Security-Policy')
+                      && !preg_match('/^\s*Options/m', $ht), '.htaccess: Umschaltung, Sperre der Interna oder CSP fehlen (oder „Options" steht drin)');
+            usleep(1100000);                                  // Ordnernamen sind sekundengenau
+            $r2 = web_generieren(0, 'Selbsttest 2');
+            st_expect($r2['ok'] && web_ausgabe_aktiv() === $r2['name'], 'Die zweite Ausgabe wird nicht aktiv');
+            $zurueck = web_ausgabe_aktivieren($r1['name'], 0);
+            st_expect($zurueck['ok'] && web_ausgabe_aktiv() === $r1['name'] && is_dir($tmp . '/ausgaben/' . $r2['name']),
+                'Der Rückfall auf die ältere Ausgabe klappt nicht (oder die neuere verschwindet dabei)');
+            st_expect(!web_ausgabe_aktivieren('../../etc', 0)['ok'], 'Umschalten auf einen Pfad außerhalb der Ausgaben wird angenommen');
+        } finally {
+            $pdo->rollBack();
+            if (is_dir($tmp)) { web_ordner_loeschen($tmp . '/ausgaben'); foreach ((array)@scandir($tmp) as $f) if (is_file($tmp . '/' . $f)) @unlink($tmp . '/' . $f); web_ordner_loeschen($tmp); }
+        }
+        // Vorschau und Ausgabe teilen sich den Renderer – sonst zeigt die Vorschau etwas anderes, als online geht.
+        st_expect(str_contains((string)@file_get_contents(dirname(__DIR__) . '/website.php'), 'web_seite_html('), 'website.php: die Vorschau benutzt nicht den Renderer der Ausgabe');
+        st_expect(function_exists('bild_umwandeln') && str_contains((string)@file_get_contents(dirname(__DIR__) . '/wl-db.php'), 'return bild_umwandeln('),
+            'was.läuft wandelt Bilder nicht mehr über den gemeinsamen Bild-Kern um');
+        $akt = web_ausgabe_aktiv();
+        return 'Auszeichnung, Ordner-Schutz, Ausgabe, Umschalten und Rückfall geprüft (nichts gespeichert) · online: ' . ($akt !== '' ? web_ausgabe_zeit($akt) : 'noch nichts');
+    });
+    $run('Website: Editor – Speichern, Adressen, Umleitungen, Prüfung', function () {
+        // Alles in einer Transaktion der Website-DB, die am Ende zurückrollt.
+        require_once dirname(__DIR__) . '/website-gen.php';
+        $root = dirname(__DIR__);
+        $pdo = web_db();
+        st_expect(in_array('rev', array_column($pdo->query('PRAGMA table_info(pages)')->fetchAll(), 'name'), true),
+            'pages.rev fehlt – das Nachrüsten per ALTER TABLE greift nicht');
+
+        // Bereinigen: Was der Editor schickt, ist Benutzereingabe.
+        $b = web_bloecke_bereinigen([
+            ['typ' => 'text', 'titel' => 'A', 'inhalt' => 'x', 'boese' => '<script>'],
+            ['typ' => 'buehne', 'titel' => 'zu spät'],
+            ['typ' => 'gibtsnicht'],
+            ['typ' => 'kacheln', 'kacheln' => [['titel' => 'K', 'symbol' => 'quatsch', 'farbe' => 'rot', 'ziel' => '/x/']]],
+        ]);
+        st_expect(count($b) === 2 && !isset($b[0]['boese']) && $b[1]['typ'] === 'kacheln',
+            'web_bloecke_bereinigen(): fremde Felder, unbekannte Typen oder ein Kopfbereich an zweiter Stelle bleiben stehen');
+        st_expect(($b[1]['kacheln'][0]['symbol'] ?? '') === 'info' && ($b[1]['kacheln'][0]['farbe'] ?? '') === 'blau',
+            'web_bloecke_bereinigen(): Symbol oder Farbe außerhalb der festen Listen werden übernommen');
+
+        $pdo->beginTransaction();
+        try {
+            // Gleichzeitiges Bearbeiten: wer mit altem Stand speichert, überschreibt nichts.
+            $neu = web_seite_anlegen('Selbsttest Seite', 0, 0);
+            st_expect($neu['ok'] && $neu['id'] > 0, 'web_seite_anlegen() scheitert: ' . $neu['msg']);
+            $id = $neu['id'];
+            $rev = (int)web_seite($id)['rev'];
+            $r1 = web_seite_speichern($id, $rev, ['title' => 'Selbsttest Seite', 'blocks' => [['typ' => 'text', 'inhalt' => 'eins']]], 0);
+            $r2 = web_seite_speichern($id, $rev, ['title' => 'Selbsttest Seite', 'blocks' => [['typ' => 'text', 'inhalt' => 'zwei']]], 0);
+            st_expect($r1['ok'] && !$r2['ok'] && $r2['konflikt'] && str_contains((string)web_seite($id)['blocks'], 'eins'),
+                'Speichern mit veraltetem Stand überschreibt die Änderung eines anderen');
+            $zweite = web_seite_anlegen('Selbsttest Seite', 0, 0);
+            st_expect($zweite['ok'] && (string)(web_seite($zweite['id'])['slug'] ?? '') === 'selbsttest-seite-2',
+                'Eine zweite Seite gleichen Titels bekommt keine eigene Adresse');
+
+            // Adressen: reserviert, Zyklus, Umleitung bei veröffentlichten Seiten.
+            st_expect(!web_seite_struktur($id, 'medien', 0, true, 0)['ok'], 'Die Adresse /medien/ (Bilderordner der Ausgabe) wird als Seitenadresse angenommen');
+            $kind = web_seite_anlegen('Selbsttest Kind', $id, 0)['id'];
+            st_expect(!web_seite_struktur($id, 'selbsttest-seite', $kind, true, 0)['ok'], 'Eine Seite lässt sich unter ihre eigene Unterseite hängen');
+            web_seite_veroeffentlichen($id, 0); web_seite_veroeffentlichen($kind, 0);
+            web_seite_struktur($id, 'selbsttest-neu', 0, true, 0);
+            $um = array_column(web_umleitungen(), 'to_path', 'from_path');
+            st_expect(($um['/selbsttest-seite/'] ?? '') === '/selbsttest-neu/' && ($um['/selbsttest-seite/selbsttest-kind/'] ?? '') === '/selbsttest-neu/selbsttest-kind/',
+                'Neue Adresse einer veröffentlichten Seite hinterlässt keine Umleitung für sie und ihre Unterseiten');
+            web_seite_struktur($id, 'selbsttest-dritt', 0, true, 0);
+            $um = array_column(web_umleitungen(), 'to_path', 'from_path');
+            st_expect(($um['/selbsttest-seite/'] ?? '') === '/selbsttest-dritt/', 'Umleitungs-Ketten werden nicht gekürzt (a→b→c statt a→c)');
+            web_seite_struktur($id, 'selbsttest-seite', 0, true, 0);
+            $um = array_column(web_umleitungen(), 'to_path', 'from_path');
+            st_expect(!isset($um['/selbsttest-seite/']) && ($um['/selbsttest-dritt/'] ?? '') === '/selbsttest-seite/',
+                'Zurück auf die alte Adresse: die alte Umleitung bleibt stehen und verdeckt die Seite');
+            $pdo->prepare('INSERT INTO redirects(from_path, to_path) VALUES(?, ?)')->execute(['/selbsttest-seite/selbsttest-kind/', '/woanders/']);
+            st_expect(!str_contains(web_htaccess('x'), '^selbsttest\-seite/selbsttest\-kind/?$'), '.htaccess: eine Umleitung verdeckt eine Seite, die unter dieser Adresse online ist');
+            st_expect(!web_seite_loeschen($id, 0)['ok'] && !web_seite_loeschen((int)$pdo->query("SELECT id FROM pages WHERE kind = 'start'")->fetchColumn(), 0)['ok'],
+                'Eine Seite mit Unterseiten oder die Startseite lässt sich löschen');
+            $pdo->prepare('INSERT INTO redirects(from_path, to_path) VALUES(?, ?)')->execute(['/selbsttest-frei/', '/woanders/']);
+            web_seite_struktur($id, 'selbsttest-frei', 0, true, 0);
+            st_expect(!isset(array_column(web_umleitungen(), 'to_path', 'from_path')['/selbsttest-frei/']),
+                'Eine Seite zieht auf eine Adresse, unter der noch eine alte Umleitung steht – die bleibt stehen');
+
+            // Prüfung: Barrieren und Stilles Verschwinden.
+            $pdo->exec("INSERT INTO media(file, w, h, alt, credit, rights_ok) VALUES('000000000000000000000000', 800, 600, '', '', 1)");
+            $mid = (int)$pdo->lastInsertId();
+            $p = web_pruefen(['title' => 'T', 'blocks' => [
+                ['typ' => 'bild', 'medium' => $mid],
+                ['typ' => 'text', 'titel' => '', 'inhalt' => "### Zu tief\n[hier](/x/)"],
+                ['typ' => 'kacheln', 'kacheln' => [['titel' => 'Entwurf', 'ziel' => 'seite:' . web_seite_anlegen('Selbsttest Entwurf', 0, 0)['id']]]],
+            ]], web_seiten());
+            $texte = implode(' | ', array_column($p, 'text'));
+            st_expect(str_contains($texte, 'Alternativtext fehlt') && str_contains($texte, 'Überschrift springt') && str_contains($texte, 'Linktext „hier"')
+                && str_contains($texte, 'nicht online'), 'web_pruefen() übersieht fehlenden Alternativtext, Überschriften-Sprung, vagen Linktext oder ein Ziel im Entwurf: ' . $texte);
+            $pdo->prepare('UPDATE media SET alt = ? WHERE id = ?')->execute(['Aus der Ablage', $mid]);
+            $ctx = ['einst' => web_einstellungen(), 'seiten' => [], 'asset' => fn ($n) => $n, 'medium' => fn ($d) => $d, 'link' => fn ($l) => $l];
+            st_expect(str_contains(web_b_bild(['medium' => $mid, 'alt' => ''], $ctx), 'alt="Aus der Ablage"'),
+                'Leerer Alternativtext im Baustein fällt nicht auf den Text der Bilderablage zurück');
+        } finally {
+            $pdo->rollBack();
+        }
+
+        // Verdrahtung: Editor speichert über die Bereinigung, das Skript entfernt seine Hilfsschlüssel.
+        $w = (string)@file_get_contents($root . '/website.php');
+        $js = (string)@file_get_contents($root . '/assets/website/editor.js');
+        st_expect(str_contains($w, "case 'speichern':") && str_contains($w, 'web_seite_speichern(') && str_contains($w, "editor.js"),
+            'website.php: Speichern oder der Editor fehlt');
+        st_expect(str_contains($js, "k === '_k' ? undefined") && str_contains($js, 'res.code === 409'), 'editor.js: Hilfsschlüssel werden mitgespeichert oder Konflikte nicht beachtet');
+        st_expect(str_contains((string)@file_get_contents($root . '/assets/app.js'), "art === 'link'"), 'app.js: Der Link-Knopf der Formatierleiste fehlt');
+        return 'Bereinigen, Konfliktschutz, Adressen, Umleitungen, Prüfung geprüft (nichts gespeichert)';
+    });
+    $run('Website: Termine, Beiträge, Dokumente, automatisches Erneuern', function () {
+        // Drei Datenbanken (Website, App, was.läuft) je in einer Transaktion, die zurückrollt; die
+        // Ausgabe in einem Wegwerf-Ordner; neu angelegte Dokument-Dateien werden wieder entfernt.
+        require_once dirname(__DIR__) . '/website-gen.php';
+        require_once dirname(__DIR__) . '/wl-db.php';
+        $root = dirname(__DIR__);
+        $b = web_bloecke_bereinigen([['typ' => 'termine', 'wl' => '1', 'stupa' => 0, 'anzahl' => 99],
+            ['typ' => 'beitraege', 'anzahl' => -3], ['typ' => 'dokumente', 'liste' => [['dok' => '7x'], 'quatsch']]]);
+        st_expect(($b[0]['anzahl'] ?? 0) === 12 && $b[0]['wl'] === true && $b[0]['stupa'] === false && ($b[1]['anzahl'] ?? -1) === 0
+            && ($b[2]['liste'] ?? null) === [['dok' => 7]], 'web_bloecke_bereinigen(): Termine, Beiträge oder Dokumente werden nicht sauber zurechtgestutzt');
+        st_expect(str_contains((string)@file_get_contents($root . '/cron_waslaeuft.php'), 'web_auto_erneuern()'), 'Der Viertelstunden-Cron erneuert die Website nicht');
+        // User-Veto: Personendaten aus der App (Mitglieder, Ansprechpersonen, Profile) kommen nicht
+        // auf die öffentliche Website. Was die Ausgabe erzeugt, liest deshalb keine Mitgliederdaten.
+        foreach (['website-db.php', 'website-render.php', 'website-gen.php'] as $f) {
+            $q = preg_replace('~/\*.*?\*/|//[^\n]*~s', '', (string)@file_get_contents($root . '/' . $f));
+            st_expect($q !== '' && !preg_match('~\bFROM\s+members\b|\bmember_(get|link|chip|name|all|list)|\bmembers_~i', $q),
+                $f . ' liest Mitgliederdaten – Personendaten aus der App gehören nicht auf die öffentliche Website');
+        }
+
+        $wpdo = web_db(); $apdo = db(); $lpdo = wl_db();
+        $dokVorher = is_dir(WEB_DOK_DIR) ? (array)scandir(WEB_DOK_DIR) : [];
+        $tmp = sys_get_temp_dir() . '/asta-web-selbsttest3-' . bin2hex(random_bytes(4));
+        $quelle = sys_get_temp_dir() . '/asta-web-st-' . bin2hex(random_bytes(4)) . '.pdf';
+        file_put_contents($quelle, "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF");
+        $wpdo->beginTransaction(); $apdo->beginTransaction(); $lpdo->beginTransaction();
+        try {
+            // Termine: StuPa nur ohne Entwurf, was.läuft ohne Demo und nur solange das Portal läuft.
+            $morgen = date('Y-m-d', strtotime('+1 day'));
+            $apdo->prepare("INSERT INTO meetings(title, starts_at, location, kind, draft) VALUES('', ?, 'Selbsttest-Raum', 'stupa', 0)")->execute([$morgen . ' 18:00']);
+            $apdo->prepare("INSERT INTO meetings(title, starts_at, location, kind, draft) VALUES('Selbsttest Entwurf', ?, '', 'stupa', 1)")->execute([$morgen . ' 19:00']);
+            $lpdo->prepare("INSERT INTO items(kind, title, starts_at, cat, status) VALUES('event', 'Selbsttest Live', ?, 'party', 'live')")->execute([$morgen . ' 20:00']);
+            $lpdo->prepare("INSERT INTO items(kind, title, starts_at, cat, status, demo) VALUES('event', 'Selbsttest Demo', ?, 'party', 'live', 1)")->execute([$morgen . ' 20:30']);
+            $titel = array_column(web_termine(true, true, 12), 'titel');
+            st_expect(in_array('Sitzung des Studierendenparlaments', $titel, true) && !in_array('Selbsttest Entwurf', $titel, true),
+                'web_termine(): StuPa-Sitzung fehlt oder ein Sitzungs-Entwurf wird öffentlich');
+            st_expect(in_array('Selbsttest Live', $titel, true) && !in_array('Selbsttest Demo', $titel, true), 'web_termine(): was.läuft-Termin fehlt oder ein Demo-Eintrag wird öffentlich');
+            st_expect(!in_array('Selbsttest Live', array_column(web_termine(false, true, 12), 'titel'), true), 'web_termine(): was.läuft erscheint, obwohl nur StuPa gewählt ist');
+            $modus = wl_setting_raw('mode');
+            wl_setting_set('mode', 'off');
+            st_expect(!in_array('Selbsttest Live', array_column(web_termine(true, false, 12), 'titel'), true), 'web_termine(): Termine aus was.läuft erscheinen, obwohl das Portal abgeschaltet ist');
+            if ($modus === null) wl_setting_delete('mode'); else wl_setting_set('mode', $modus);
+
+            // Beiträge: eigene Seite, Datum, nicht im Menü, neueste zuerst.
+            $news = web_beitragsseite_anlegen(0);
+            st_expect($news['ok'] && web_beitragsseite_id() === $news['id'], 'Die Beitragsseite lässt sich nicht anlegen');
+            $b1 = web_beitrag_anlegen('Selbsttest Alt', 0)['id']; web_beitrag_datum($b1, '2020-01-01');
+            $b2 = web_beitrag_anlegen('Selbsttest Neu', 0)['id'];
+            st_expect(web_pfad(web_seite($b2)) === web_pfad(web_seite($news['id'])) . 'selbsttest-neu/', 'Ein Beitrag liegt nicht unter der Beitragsseite');
+            st_expect(!web_beitrag_datum($b1, '2020-02-31'), 'Ein unmögliches Datum wird angenommen');
+
+            // Dokumente: Typprüfung am Inhalt, feste Adresse, Fassung mit neuer Endung leitet um.
+            $falsch = sys_get_temp_dir() . '/asta-web-st-' . bin2hex(random_bytes(4)) . '.pdf';
+            file_put_contents($falsch, '<?php echo 1;');
+            st_expect(!web_dok_anlegen('Selbsttest Falsch', ['name' => 'x.pdf', 'tmp_name' => $falsch, 'error' => 0, 'size' => 13], true, 0, true)['ok'],
+                'Eine Datei, die nur .pdf heißt, aber keins ist, wird als Dokument angenommen');
+            @unlink($falsch);
+            st_expect(!web_dok_anlegen('Selbsttest', ['name' => 'x.pdf', 'tmp_name' => $quelle, 'error' => 0, 'size' => 60], false, 0, true)['ok'],
+                'Ein Dokument geht ohne Bestätigung „darf öffentlich sein" in die Ablage');
+            $dok = web_dok_anlegen('Selbsttest Satzung', ['name' => 'x.pdf', 'tmp_name' => $quelle, 'error' => 0, 'size' => 60], true, 0, true);
+            st_expect($dok['ok'] && web_dok_pfad(web_dokument($dok['id'])) === '/dokumente/selbsttest-satzung.pdf', 'Dokument: Anlegen oder feste Adresse klappt nicht: ' . $dok['msg']);
+
+            // Startseite mit allen drei Bausteinen veröffentlichen und erzeugen.
+            $start = (int)$wpdo->query("SELECT id FROM pages WHERE kind = 'start'")->fetchColumn();
+            $wpdo->prepare('UPDATE pages SET blocks = ? WHERE id = ?')->execute([json_encode([
+                ['typ' => 'termine', 'titel' => 'T', 'wl' => true, 'stupa' => true, 'anzahl' => 3],
+                ['typ' => 'beitraege', 'titel' => 'B', 'anzahl' => 0],
+                ['typ' => 'dokumente', 'titel' => 'D', 'liste' => [['dok' => $dok['id']]]]]), $start]);
+            web_setting_set('ausgabe_dir', $tmp);
+            foreach (web_seiten() as $s) web_seite_veroeffentlichen((int)$s['id'], 0);
+            $r = web_generieren(0, 'Selbsttest');
+            st_expect($r['ok'], 'Generieren scheitert: ' . $r['msg']);
+            $aus = $tmp . '/ausgaben/' . $r['name'];
+            $html = (string)@file_get_contents($aus . '/index.html');
+            st_expect(str_contains($html, '<section class="abschnitt farbig">') && str_contains($html, 'Selbsttest-Raum') && str_contains($html, 'data-bis="' . $morgen . '"'),
+                'Startseite: Termine fehlen, stehen nicht im eigenen Abschnitt oder ohne Ablaufdatum');
+            st_expect(strpos($html, 'Selbsttest Neu') !== false && strpos($html, 'Selbsttest Neu') < (int)strpos($html, 'Selbsttest Alt'), 'Startseite: Beiträge fehlen oder stehen nicht neueste zuerst');
+            st_expect(is_file($aus . '/dokumente/selbsttest-satzung.pdf') && str_contains($html, 'href="/dokumente/selbsttest-satzung.pdf"'), 'Das Dokument liegt nicht in der Ausgabe oder ist nicht verlinkt');
+            st_expect(!preg_match('~<nav[^>]*>.*Selbsttest Neu.*</nav>~s', $html), 'Ein Beitrag steht im Hauptmenü');
+            $ht = (string)@file_get_contents($tmp . '/.htaccess');
+            st_expect(str_contains($ht, 'wls?-') && str_contains($ht, '.docx'), '.htaccess: Terminbilder oder Office-Dokumente werden nicht ausgeliefert');
+
+            // Automatisch erneuern: gleich bleibt gleich, eine neue Sitzung löst eine Ausgabe aus.
+            st_expect(web_auto_erneuern() === '', 'Der Cron erzeugt neu, obwohl sich nichts geändert hat – jede Viertelstunde eine Ausgabe');
+            $apdo->prepare("INSERT INTO meetings(title, starts_at, location, kind, draft) VALUES('Selbsttest Zweite', ?, '', 'stupa', 0)")->execute([$morgen . ' 09:00']);
+            usleep(1100000);
+            st_expect(str_contains(web_auto_erneuern(), 'neu erzeugt'), 'Eine neue StuPa-Sitzung kommt nicht von selbst auf die Website');
+
+            st_expect(!web_dok_loeschen($dok['id'], 0)['ok'], 'Ein Dokument, das auf einer Seite steckt, lässt sich löschen');
+        } finally {
+            $lpdo->rollBack(); $apdo->rollBack(); $wpdo->rollBack();
+            @unlink($quelle);
+            foreach (is_dir(WEB_DOK_DIR) ? (array)scandir(WEB_DOK_DIR) : [] as $f) if (!in_array($f, $dokVorher, true) && is_file(WEB_DOK_DIR . '/' . $f)) @unlink(WEB_DOK_DIR . '/' . $f);
+            if (is_dir($tmp)) { web_ordner_loeschen($tmp . '/ausgaben'); web_ordner_loeschen($tmp . '/medien'); foreach ((array)@scandir($tmp) as $f) if (is_file($tmp . '/' . $f)) @unlink($tmp . '/' . $f); web_ordner_loeschen($tmp); }
+        }
+        return 'Termine (StuPa + was.läuft), Beiträge, Dokumente und Cron-Erneuern geprüft (nichts gespeichert)';
     });
     $run('iPhone-App: Word-Downloads gehen ans Teilen-Blatt', function () {
         // Die installierte App zeigt Word-Dateien im eigenen Fenster als weiße Seite. app.js leitet
@@ -6052,7 +6348,8 @@ if ($doTest) {
         st_expect(score_event_for_member($ohne, $slots, [], [], 0)['points'] === 0, 'Ein Event ohne Abzug zieht fürs Nicht-Abstimmen trotzdem ab');
         st_expect(score_event_for_member($ohne, $slots, [], [1 => [0]], 0)['points'] > 0, 'Bei einem Event ohne Abzug zählen die Schichtpunkte nicht mehr');
         $lib = (string)@file_get_contents(dirname(__DIR__) . '/lib.php');
-        st_expect(str_contains($lib, 'plan_locked, vote_penalty FROM events'), 'scored_events() lädt vote_penalty nicht – die Einstellung wirkt dann nie');
+        st_expect((bool)preg_match('~SELECT id, title[^"]*\bvote_penalty\b[^"]*\bclosed_at\b[^"]*FROM events~', $lib),
+            'scored_events() lädt vote_penalty oder closed_at nicht – „ohne Abzug" bzw. „vorzeitig geschlossen" wirken dann nie');
         return (int)db()->query('SELECT COUNT(*) FROM events WHERE vote_penalty = 0')->fetchColumn() . ' Event(s) ohne Abzug';
     });
     $run('Eventscore: Aufschlüsselung für Vorsitz und Admin', function () {
@@ -6076,6 +6373,9 @@ if ($doTest) {
         st_expect(str_contains($seite, 'member_score_breakdowns()') && str_contains($seite, 'class="score-aufschl"'),
             'Die Score-Übersicht zeigt die Aufschlüsselung je Mitglied nicht mehr');
         st_expect(str_contains($seite, 'require_admin();'), 'Die Score-Übersicht ist nicht mehr auf Vorsitz und Admin beschränkt');
+        // Bug-Ticket: Die Sitzungsauswahl bei „Unentschuldigt gefehlt“ landete ohne Reiter im Eventscore.
+        st_expect((bool)preg_match('~<form method="get"[^>]*>\s*<input type="hidden" name="t" value="basis">[^\n]*\n\s*<label for="noshow-sel"~', $seite),
+            'Die Sitzungsauswahl bei „Unentschuldigt gefehlt nachtragen“ verliert den Reiter Basis-Score');
         return count($bds) . ' Mitglieder aufgeschlüsselt';
     });
     $run('Einteilungen: nur aus veröffentlichten Plänen', function () {

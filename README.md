@@ -39,7 +39,7 @@ Unter dem Kalender liegen vier Knöpfe:
 
 - **StuPa-Sitzungen ausblenden** – blendet sie in App **und** Abo aus (hängt an deinem Konto, nicht am Gerät).
 - **Geburtstage ausblenden** – nur im App-Kalender.
-- **Termin anlegen** – ein freier Termin mit Titel, Zeit, Ort und Notiz. Über „Für wen?" wählst du: nur für dich, für bestimmte Personen oder für alle. Er erscheint bei den Betreffenden im Kalender und im Abo.
+- **Termin anlegen** – ein freier Termin mit Titel, Zeit, Ort und Notiz. Über „Für wen?" wählst du: nur für dich, für bestimmte Personen oder für alle. Er erscheint bei den Betreffenden im Kalender und im Abo. Eigene Termine änderst du per Klick auf den Termin im Kalender oder über den Stift unter „Meine kommenden Termine“.
 - **Terminfinder** – siehe unten.
 
 ### Events: zusagen, einspringen, tauschen
@@ -74,7 +74,7 @@ Jedes Mitglied darf Events anlegen: [Events](events.php) → „Event anlegen". 
 **Den Arbeitsplan machen** (nach der Frist):
 
 - **Zufällig (fair)** teilt nur „Ja"-Zusagen ein, meidet Abwesende und Zeitkonflikte und berücksichtigt geforderte Merkmale zuerst. Beim Klick wählst du, wonach ausgeglichen wird: **nach Schichten** (gleich viele Einsätze) oder **nach Stunden** (gleich viel Zeit). Erst bei Gleichstand gibt der Eventscore einen kleinen Ausschlag – er dominiert die Einteilung nie.
-- **Manuell** per Häkchen.
+- **Manuell** per Häkchen. Vorsitz und Admin klappen unter jeder Schicht zusätzlich „Weitere Personen einteilen" auf: alle, die „Nein" gesagt oder gar nicht abgestimmt haben – grau hinterlegt und erst nach einer Warnung einteilbar, etwa wenn jemand eingesprungen ist.
 - **Fixieren (Schloss)** hält eine Person auf ihrer Schicht, während der Rest neu gemischt wird. Ein Schicht-Schloss fixiert alle dort Eingeteilten auf einmal. Fixierungen bleiben auch nach dem Veröffentlichen und sperren die Schicht für die Schichtbörse.
 - **Externe Helfer** trägst du im gleichnamigen Block ein – Personen ohne Login. Sie senken den Mitglieder-Bedarf der Schicht.
 
@@ -147,7 +147,7 @@ Unter [Räume](raeume.php) siehst du für jede Woche, wann welcher Raum belegt i
 
 Das **StuPa-Präsidium** sieht dieselbe Übersicht in seinem eigenen Bereich und bucht dort mit. Beide Seiten sehen Anlass und Namen, damit man sich absprechen kann; StuPa-Buchungen sind farbig markiert.
 
-**Wenn du Admin, Vorsitz oder Sekretariat bist:** Unter „Räume & feste Zeiten" legst du die Räume an (beliebig viele, mit kurzer Beschreibung, einzeln abschaltbar) und trägst **feste Zeiten** ein, die jede Woche wiederkehren – etwa „Dienstag 10–12 Uhr Sprechstunde, bis Semesterende". Überschneidet sich eine neue feste Zeit mit Buchungen, legt die App sie nicht an und nennt die Tage, damit ihr das vorher klärt. Fällt ein einzelner Termin aus, lässt du ihn in der Wochenansicht über das Kalender-Symbol ausfallen; der Raum ist an dem Tag dann buchbar. Einmalige feste Termine buchst du ganz normal mit dem Häkchen „als feste Belegung". Ebenfalls dort pflegt ihr die **Hinweise zur Raumnutzung** (etwa zu Sauberkeit), je Zeile ein Punkt: Sie stehen als Hinweis-Box über dem Buchungsformular, hier wie im StuPa-Bereich, und wer bucht, muss sie vorher bestätigen. Bleibt das Feld leer, gibt es weder Box noch Bestätigung. Löschen könnt ihr jede Buchung – die Person bekommt dann eine Mail. Die Texte der beiden Mails stehen in der Verwaltung unter „Mailtexte".
+**Wenn du Admin, Vorsitz oder Sekretariat bist:** Unter „Räume & feste Zeiten" legst du die Räume an (beliebig viele, mit kurzer Beschreibung, einzeln abschaltbar) und trägst **feste Zeiten** ein, die jede Woche wiederkehren – etwa „Dienstag 10–12 Uhr Sprechstunde, bis Semesterende". Überschneidet sich eine neue feste Zeit mit Buchungen, legt die App sie nicht an und nennt die Tage, damit ihr das vorher klärt. Fällt ein einzelner Termin aus, lässt du ihn in der Wochenansicht über das Kalender-Symbol ausfallen; der Raum ist an dem Tag dann buchbar. Einmalige feste Termine buchst du ganz normal mit dem Häkchen „als feste Belegung". Ebenfalls dort pflegt ihr die **Hinweise zur Raumnutzung** (etwa zu Sauberkeit), mit Überschriften, Fett und Aufzählungen – die Knöpfe über dem Feld setzen die Zeichen dafür. Sie stehen als Hinweis-Box über dem Buchungsformular, hier wie im StuPa-Bereich, und wer bucht, muss sie vorher bestätigen. Bleibt das Feld leer, gibt es weder Box noch Bestätigung. Löschen könnt ihr jede Buchung – die Person bekommt dann eine Mail. Die Texte der beiden Mails stehen in der Verwaltung unter „Mailtexte".
 
 ### Abwesenheit eintragen
 Unter [Abwesenheit](absence.php) trägst du ein, wann du nicht kannst. Die App warnt dich dann, wenn du an so einem Tag zusagst, und der Vorsitz bekommt eine Nachricht mit Zeitraum, Grund und dem Hinweis, ob sich das mit Events überschneidet.
@@ -272,7 +272,7 @@ Unter [Achievements](achievements.php) sammelst du Erfolge – **rein zum Spaß,
 ### Eventscore & Basis-Score
 Zwei Werte, zwei ganz verschiedene Dinge. Beide siehst du in der Begrüßungskachel, und beide gehen **niemanden außer dir und dem Vorsitz** etwas an.
 
-**[Eventscore](score.php)** – misst deine Mithilfe: eingeteilte Schicht +1, lange Schicht +2, pro Event gedeckelt auf 4 Punkte (bei wichtigen Events 5). **−2**, wenn du zu einem Event **gar nicht** abgestimmt hast – „Nein" zählt als abgestimmt und kostet nichts. Ausnahme: Events, deren Abstimmung außerhalb der App lief, können ohne diesen Abzug angelegt sein. Wer ein Event organisiert, bekommt automatisch die Event-Maximalpunktzahl minus 1. Gewertet wird, sobald die Abstimmungsfrist abgelaufen ist.
+**[Eventscore](score.php)** – misst deine Mithilfe: eingeteilte Schicht +1, lange Schicht +2, pro Event gedeckelt auf 4 Punkte (bei wichtigen Events 5). **−2**, wenn du zu einem Event **gar nicht** abgestimmt hast – „Nein" zählt als abgestimmt und kostet nichts. Ausnahmen: Events, deren Abstimmung außerhalb der App lief, können ohne diesen Abzug angelegt sein, und wurde die Abstimmung vor Ablauf der Frist geschlossen, kostet Nicht-Abstimmen ebenfalls nichts. Wer ein Event organisiert, bekommt automatisch die Event-Maximalpunktzahl minus 1. Gewertet wird, sobald die Abstimmungsfrist abgelaufen ist.
 
 Dazu bekommst du eine **Einordnung relativ zum Gruppenschnitt**: Ausbaufähig, Okay, Gut und – als Krönung 👑 – **Spitzenklasse** für die besten beiden. Die Schwellen sind bewusst asymmetrisch: knapp unter dem Schnitt zu liegen ist normal und bleibt „Okay". Neue Mitglieder starten mit dem aktuellen Gruppenschnitt als Startpunkten, damit niemand bei 0 im Roten anfängt. Events, deren Abstimmungsfrist vor deinem Beitritt lag, kosten dich nichts. Warst du dort eingeteilt, bekommst du die Schichtpunkte trotzdem.
 
@@ -501,6 +501,58 @@ Das Programm hat aus gutem Grund eine **eigene Datenbank** und bindet die App-Fu
 
 ---
 
+## Für die Website
+
+Dieser Abschnitt ist für alle, die die öffentliche Website pflegen: Vorsitz, Admin und wer unter [Website](website.php) → Einstellungen als zuständig eingetragen ist. Alle Eingetragenen dürfen auch veröffentlichen.
+
+### Wie die Website funktioniert
+Die Website wird hier in der App gepflegt und als **fertige, statische Seiten** ausgeliefert. Dort läuft kein Programm, es gibt keine Datenbank und nichts, was veralten oder angegriffen werden könnte – sie läuft auch dann weiter, wenn sich niemand mehr um die App kümmert. Jede Seite besteht aus festen **Bausteinen** (Kopfbereich, Text, Bild, Hinweisbox, Kacheln, Häufige Fragen, Termine, Beiträge, Dokumente). Farben, Schriften und Abstände kommen aus der Gestaltung, nicht von Hand.
+
+### Seiten anlegen und ordnen
+Unter **Seiten** steht der Seitenbaum: die Startseite, eure Seiten mit ihren Unterseiten eingerückt, darunter die Pflichtseiten (Impressum, Datenschutz, Barrierefreiheit), die im Fuß jeder Seite stehen. **Neue Seite** legt eine Seite als Entwurf an, auf Wunsch unter einer anderen – bis zu drei Ebenen tief. Mit den Pfeilen änderst du die Reihenfolge; so stehen die Seiten auch im Menü. Ins Hauptmenü kommen nur Seiten der obersten Ebene, bei denen „Im Hauptmenü zeigen" an ist. Löschen geht bei Seiten ohne Unterseiten; Startseite und Pflichtseiten bleiben immer.
+
+### Eine Seite bearbeiten
+**Bearbeiten** öffnet links die Bausteine der Seite und rechts die Vorschau, wahlweise in Handy- oder Desktop-Breite. Jeder Baustein klappt per Klick auf; die Knöpfe daneben verschieben, duplizieren, blenden aus (bleibt gespeichert, erscheint aber nicht) oder löschen ihn – ein gelöschter Baustein lässt sich über „Rückgängig" in der Meldung zurückholen. Das **+** zwischen den Bausteinen fügt an dieser Stelle einen neuen ein.
+
+- **Text:** Überschrift und Text. Die Knöpfe über dem Feld setzen Zwischenüberschrift, Fett, Liste und Link; wer die Zeichen kennt, tippt sie selbst (`## Überschrift`, `**fett**`, `*kursiv*`, `- Liste`, `[Linktext](https://…)` oder `[Linktext](/seite/)`). Eine Leerzeile beginnt einen neuen Absatz.
+- **Kacheln** und der **Kopfbereich** der Startseite: je Kachel Titel, kurzer Text, Symbol, Farbe und Ziel – eine Seite der Website (folgt ihr auch, wenn sie umzieht) oder eine Adresse.
+- **Bild:** aus der Bilderablage wählen oder dort direkt hochladen. Der **Alternativtext** beschreibt das Bild für Menschen, die es nicht sehen; leer bleibt der aus der Bilderablage. Reiner Schmuck bekommt das Häkchen „Nur Schmuck".
+- **Hinweisbox** (Info, Wichtig, Warnung) und **Häufige Fragen** (Frage und Antwort, aufklappbar).
+- **Termine:** die nächsten Veranstaltungen aus was.läuft und die Sitzungen des StuPa aus dem Kalender (nur Datum, Zeit und Ort) – wählbar, wie viele; die erste erscheint groß. Sie kommen von selbst aus der App, Vergangenes fällt von selbst heraus. Entwürfe von Sitzungen und Demo-Einträge in was.läuft erscheinen nie.
+- **Beiträge:** die neuesten Beiträge mit Link „Alle Beiträge" – oder mit „0" alle, für die Seite, unter der die Beiträge liegen.
+- **Dokumente:** eine Liste zum Herunterladen aus der Dokumente-Ablage, mit Art, Größe und Stand.
+
+Gespeichert wird **von selbst** nach jeder Änderung; oben steht, ob alles gespeichert ist. Bearbeiten zwei Leute dieselbe Seite gleichzeitig, wird nichts überschrieben: Wer mit einem veralteten Stand speichert, bekommt einen Hinweis und lädt neu.
+
+Die **Prüfung** unter den Bausteinen meldet, woran Menschen mit Screenreader oder Vergrößerung scheitern würden (fehlender Alternativtext, übersprungene Überschriften-Ebene, Linktexte wie „hier") und was online stillschweigend fehlen würde (leere Bausteine, Kacheln ohne Ziel oder mit Ziel auf einer Seite, die noch nicht online ist). „Zeigen" springt zum Baustein. Meldet sie Barrieren, fragt „Veröffentlichen" noch einmal nach.
+
+Unter **Adresse** änderst du den Pfad einer Seite und wo sie hängt. War die Seite schon online, leitet die alte Adresse ab der nächsten Veröffentlichung auf die neue um – auch für alle Unterseiten. Die Umleitungen stehen unter Seiten und lassen sich dort entfernen.
+
+### Arbeitsstand, Vorschau und Veröffentlichen
+Was du bearbeitest, ist der **Arbeitsstand**; online steht der **öffentliche Stand**. Erst **Veröffentlichen** bringt den Arbeitsstand ins Netz. Dabei entsteht jedes Mal eine **Version**: Unter **Versionen** im Editor holst du eine frühere in den Arbeitsstand zurück oder verwirfst alle Änderungen seit der letzten Veröffentlichung. **Verstecken** nimmt eine Seite aus dem Netz, ohne etwas zu löschen. Im Seitenbaum steht, wo es unveröffentlichte Änderungen gibt. Adresse, Reihenfolge und Menü wirken online ebenfalls mit der nächsten Veröffentlichung.
+
+### Beiträge
+Unter **Beiträge** stehen Neuigkeiten, Stellungnahmen und Berichte – Seiten mit Datum, die nicht im Menü stehen, sondern überall dort erscheinen, wo ein Baustein „Beiträge" steht. Beim ersten Mal legt „Seite „News" dafür anlegen" die Seite an, unter der alle Beiträge liegen (Adresse z. B. `/news/titel/`); welche das ist, lässt sich unten im Reiter ändern. Bearbeitet wird ein Beitrag im selben Editor wie jede Seite. Die **Kurzfassung** steht in der Beitragsliste und unter dem Titel; das **Datum** stellst du im Editor unter „Adresse und Datum" ein.
+
+### Dokumente
+Unter **Dokumente** liegen Satzungen, Ordnungen und Formulare (PDF, Word, Excel, PowerPoint, OpenDocument). Jedes hat eine **feste Adresse** wie `/dokumente/satzung.pdf`, die sich aus dem Titel ergibt. „Als neue Fassung hochladen" ersetzt die Datei unter derselben Adresse, sodass Links gültig bleiben; frühere Fassungen bleiben liegen und lassen sich mit „Diese wieder nehmen" zurückholen. Wechselt die Dateiart (PDF statt Word), leitet die alte Adresse auf die neue um. **Alles in der Ablage ist ab der nächsten Veröffentlichung öffentlich abrufbar**, auch wenn es auf keiner Seite verlinkt ist. Löschen geht erst, wenn das Dokument auf keiner Seite mehr steckt.
+
+### Was die Website von selbst aktualisiert
+Termine aus was.läuft und dem Kalender, Dokumente und Einstellungen erscheinen online, ohne dass jemand veröffentlichen muss: Alle Viertelstunde prüft die App, ob sich etwas geändert hat, und erzeugt die Website dann neu. Das steht unter **Ausgaben** als „automatisch". Seiten und Beiträge gehen dagegen erst mit „Veröffentlichen" online.
+
+### Bilder
+Unter **Bilder** liegt die Bilderablage der Website. Hochladen gehen JPEG, PNG und WebP; die App rechnet sie in zwei Größen um und entfernt Ortsangaben und andere Metadaten. Hochladen geht nur mit der Bestätigung, dass ihr das Bild veröffentlichen dürft. Alternativtext und Quelle lassen sich nachträglich ändern. Löschen geht erst, wenn das Bild auf keiner Seite mehr steckt – die Ablage sagt, wo es benutzt wird.
+
+### Ausgaben und Rückfall
+Jedes Veröffentlichen erzeugt die **ganze Website neu, als eigene Ausgabe**. Online ist immer genau eine; das Umschalten geschieht in einem Schritt, es gibt nie einen halb veröffentlichten Stand. Ging etwas schief, schaltest du unter **Ausgaben** mit „Auf diese zurück" auf eine ältere Ausgabe – sofort und ohne etwas zu löschen. Die letzten fünf Ausgaben bleiben liegen. Darunter steht ein **Protokoll**, wer wann was veröffentlicht oder umgeschaltet hat.
+
+### Einstellungen
+Unter **Einstellungen** stehen Name, Anschrift, Kontakt-Mail und Instagram für Kopf und Fuß, die **Öffnungszeiten** (je Zeile ein Tag, z. B. `Di 12:00-14:00`; die Startseite zeigt daraus live „Geöffnet" oder „öffnet morgen um …") und das **Hinweisband** ganz oben mit Zeitraum – es erscheint und verschwindet von selbst. Ein Kontaktformular gibt es bewusst nicht; angeboten wird die Kontakt-Mail.
+
+**Für Suchmaschinen freigeben** bleibt aus, solange die Website nur zur Probe läuft. Geänderte Einstellungen erscheinen online mit der nächsten Veröffentlichung (oder „Neu erzeugen" unter Ausgaben).
+
+---
+
 ## Für Vorsitz & Admin
 
 ### Die Verwaltung auf einen Blick
@@ -635,6 +687,9 @@ Drei Wege führen zur eigenen Antwort zurück: der persönliche Link, ein **Cook
 **Von selbst weg:** Umfragen, die 120 Tage lang niemand mehr angefasst hat, und solche ganz ohne Rückmeldung nach 30 Tagen. Das läuft bei jedem Aufruf der Verwaltungsseite mit, ein eigener Cron ist nicht nötig.
 
 **Nicht für Wahlen** – aus demselben Grund wie bei den Umfragen: Wer den Link hat, kann antworten, so oft er will. Der Terminplaner sucht einen Termin, er stellt keine Stimmberechtigung fest.
+
+### Website-Zuständige festlegen
+Unter [Website](website.php) → Einstellungen legst du fest, wer die Website außer Vorsitz und Admin pflegt – nach Referat oder einzelnen Personen. Die Eingetragenen sehen „Website" als eigenen Punkt in der Titelleiste und ihren Teil dieser Anleitung unter Infos.
 
 ### Gefahrenzone: die öffentlichen Bereiche
 Pat:innenprogramm, Umfragen, externe Events und der Terminplaner liegen **nicht** in `data/asta.sqlite`, sondern jeder in einer eigenen Datenbankdatei. Die [Gefahrenzone](admin/reset.php) hat dafür einen eigenen Abschnitt mit Bestand, Dateigröße und je einem Löschknopf. **„Alles zurücksetzen" fasst sie bewusst nicht an** – eine laufende öffentliche Anmeldung soll nicht mit verschwinden, weil jemand die interne Stammliste leeren wollte. Für eine Sicherung kopierst du deshalb den ganzen Ordner `data/`, nicht nur die eine Datei.
@@ -1022,6 +1077,17 @@ Ein **Kalender-Abo gibt es bewusst nicht** – pro Veranstaltung nur „Zum Kale
 **Erinnerungen & Abos (Push, ohne Konto):** Auf jeder Veranstaltungsseite gibt es **„🔔 Erinnere mich"** – 2 Stunden vor Beginn (ohne Uhrzeit: am Tag um 9) kommt eine Mitteilung aufs Gerät; wird der Termin verschoben, wandert die Erinnerung mit. Dazu lassen sich **Veranstalter abonnieren** (auf ihrer Seite, an jedem Beitrag und in der Übersicht) sowie **Kategorien** oder Kombinationen („nur Partys der Fachschaft X") unter *Erinnerungen & Abos* (Fußzeile) – dort wird auch alles wieder abbestellt. Gespeichert wird nur die Push-Adresse des Browsers, kein Name, keine Mail. Auf dem **iPhone** geht Push erst in der installierten App („Zum Home-Bildschirm") – die Seite erklärt das an Ort und Stelle, und die **App-Karte** auf der Startseite wirbt genau damit. Technik: eigene VAPID-Schlüssel und eigene Abo-Tabellen in der wl-Datenbank; die Krypto teilt sich die App mit dem Portal über den gemeinsamen Kern `push-core.php`.
 
 **Veranstalter-Seiten:** Jede aktive Gruppe hat unter `veranstalter.php` eine öffentliche **Visitenkarte** – Kurzprofil, Website/Instagram und ihre kommenden Termine samt Abo-Knopf. Das Profil pflegt die Gruppe selbst im Einreich-Bereich (*Euer öffentliches Profil*); leere Felder verschwinden einfach. Die Übersicht aller Veranstalter ist in der Fußzeile verlinkt, jeder Beitrag verlinkt seine Gruppe.
+
+### Website (statische Ausgabe)
+Die Website hat eine eigene Datenbank `data/website.sqlite` und legt Bilder in `data/website-medien/` ab; beides geht wie alles in `data/` nie über den rsync. Der Generator schreibt in den **Ausgabeordner** (Einstellung, Vorgabe: `_website` **neben** dem App-Ordner). Er weigert sich, in die App, ihren Elternordner oder einen fremden, nicht leeren Ordner zu schreiben; einen eigenen erkennt er an der Datei `.asta-website`.
+
+Im Ausgabeordner liegen `ausgaben/<Zeitstempel>/` (je Veröffentlichung ein vollständiger Stand), `medien/` (Bilder, von allen Ausgaben geteilt) und eine erzeugte `.htaccess`, die auf die aktive Ausgabe zeigt. Umgeschaltet wird, indem diese Datei per `rename()` ersetzt wird. **Notfall ohne App:** in der `.htaccess` den Ordnernamen in den Zeilen mit `ausgaben/…` gegen einen anderen aus `ausgaben/` tauschen.
+
+Die Domain (zum Testen eine Subdomain) zeigt auf den Ausgabeordner. Leitet stattdessen der Webroot intern dorthin, gehört unter „Pfad der Website in der Adresse" der Unterordner eingetragen (z. B. `/_website/`). Nötig sind `mod_rewrite` (mit dem Schalter `END`, also Apache 2.4) und `mod_headers`; die `.htaccess` setzt eine strenge CSP, die nur Dateien der eigenen Adresse erlaubt. Der Selbsttest „Website" erzeugt eine Probe-Ausgabe in einem Wegwerf-Ordner, schaltet um und zurück.
+
+Termine, Dokumente und Einstellungen fließen über einen **Fingerabdruck** ein: `cron_waslaeuft.php` (Viertelstundentakt) ruft `web_auto_erneuern()` auf und erzeugt neu, sobald er sich vom letzten Lauf unterscheidet; steht ein Termine-Baustein online, gehört das Tagesdatum dazu (einmal täglich neu). Er läuft erst, wenn schon einmal veröffentlicht wurde. Terminbilder aus was.läuft landen als `wl-…`/`wls-…` in `medien/`, Dokumente in jeder Ausgabe unter `dokumente/` (Ablage: `data/website-dokumente/`).
+
+Der Editor (`website.php?seite=ID`, Skript `assets/website/editor.js`) speichert den Arbeitsstand per `fetch` als JSON; der Server kürzt ihn auf die bekannten Felder je Baustein (`web_bloecke_bereinigen()`). Gegen gleichzeitiges Überschreiben trägt jede Seite einen Zähler `rev`, der beim Speichern mitgeschickt wird. Umleitungen nach Adressänderungen stehen in der Tabelle `redirects` und landen als 301 in der `.htaccess`; eine Umleitung, unter deren Adresse wieder eine Seite online ist, lässt der Generator weg.
 
 ### Datensicherung
 Die gesamte Datenbank steckt in **einer Datei**: `data/asta.sqlite`. **Sicherung = diese Datei kopieren.** Der Ordner `data/` ist gegen Zugriff von außen gesperrt.
